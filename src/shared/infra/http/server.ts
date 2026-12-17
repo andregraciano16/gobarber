@@ -19,7 +19,9 @@ const app = express();
 app.use(cors());
 app.use(express.json());
 app.use('/files', express.static(uploadConfig.uploadFolder));
-app.use(rateLimiter);
+if (process.env.RATE_LIMIT_ENABLED === 'true') {
+    app.use(rateLimiter);
+}
 app.use(routes);
 
 app.use(errors());

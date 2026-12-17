@@ -1,0 +1,48 @@
+services:
+  postgres:
+    image: postgres:16
+    container_name: gobarber-postgres
+    environment:
+      POSTGRES_DB: gobarber
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: docker
+    ports:
+      - '127.0.0.1:5432:5432'
+    volumes:
+      - gobarber-pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U postgres -d gobarber']
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  mongo:
+    image: mongo:7
+    container_name: gobarber-mongo
+    ports:
+      - '127.0.0.1:27017:27017'
+    volumes:
+      - gobarber-mongodata:/data/db
+    healthcheck:
+      test: ['CMD', 'mongosh', '--quiet', '--eval', "db.adminCommand('ping').ok"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    container_name: gobarber-redis
+    ports:
+      - '127.0.0.1:6379:6379'
+    volumes:
+      - gobarber-redisdata:/data
+    healthcheck:
+      test: ['CMD', 'redis-cli', 'ping']
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+volumes:
+  gobarber-pgdata:
+  gobarber-mongodata:
+  gobarber-redisdata:
