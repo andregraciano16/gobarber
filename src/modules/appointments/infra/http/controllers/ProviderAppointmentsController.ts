@@ -1,6 +1,6 @@
 import { Request, Response } from 'express';
 import { container } from 'tsyringe';
-import { classToClass } from 'class-transformer';
+import { instanceToInstance } from 'class-transformer';
 
 import ListProviderAppointmentsService from '../../../services/ListProviderAppointmentsService';
 
@@ -18,6 +18,6 @@ export default class ProviderAppointmentsController {
             month: Number(month),
             year: Number(year)
         });
-        return response.json(classToClass(appointments));
+        return response.json(instanceToInstance(appointments));
     }
 }

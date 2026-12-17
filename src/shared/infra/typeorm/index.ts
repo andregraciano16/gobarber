@@ -1,3 +1,7 @@
-import { createConnections } from 'typeorm';
+import AppDataSource from './data-source';
 
-createConnections();
+export default async function initializeDataSource(): Promise<void> {
+    if (!AppDataSource.isInitialized) {
+        await AppDataSource.initialize();
+    }
+}

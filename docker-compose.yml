@@ -16,19 +16,6 @@ services:
       timeout: 5s
       retries: 10
 
-  mongo:
-    image: mongo:7
-    container_name: gobarber-mongo
-    ports:
-      - '127.0.0.1:27017:27017'
-    volumes:
-      - gobarber-mongodata:/data/db
-    healthcheck:
-      test: ['CMD', 'mongosh', '--quiet', '--eval', "db.adminCommand('ping').ok"]
-      interval: 5s
-      timeout: 5s
-      retries: 10
-
   redis:
     image: redis:7-alpine
     container_name: gobarber-redis
@@ -44,5 +31,4 @@ services:
 
 volumes:
   gobarber-pgdata:
-  gobarber-mongodata:
   gobarber-redisdata:

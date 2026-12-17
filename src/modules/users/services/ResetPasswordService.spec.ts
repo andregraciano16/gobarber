@@ -52,6 +52,37 @@ describe('ResetPasswordService', () => {
 
     });
 
+    it('should not be able to reuse the same token', async () => {
+        const user = await fakeUserRepository.create({
+            name: 'John Doe',
+            email: 'Johndoe@exemple.com',
+            password: '123456',
+        });
+
+        const { token } = await fakeUserTokenRepository.generate(user.id);
+
+        await resetPassword.execute({ password: '654321', token });
+
+        await expect(
+            resetPassword.execute({ password: '111111', token }),
+        ).rejects.toBeInstanceOf(AppError);
+    });
+
+    it('should invalidate all tokens of the user after resetting', async () => {
+        const user = await fakeUserRepository.create({
+            name: 'John Doe',
+            email: 'Johndoe@exemple.com',
+            password: '123456',
+        });
+
+        const first = await fakeUserTokenRepository.generate(user.id);
+        const second = await fakeUserTokenRepository.generate(user.id);
+
+        await resetPassword.execute({ password: '654321', token: first.token });
+
+        expect(await fakeUserTokenRepository.findByToken(second.token)).toBeUndefined();
+    });
+
     it('should be able to reset password with non-existing token', async () => {
         await expect(
             resetPassword.execute({

@@ -4,7 +4,6 @@ import path from 'path';
 import IUserRepository from '../repositories/IUserRepository';
 import IUserTokenRepository from '../repositories/IUserTokenRepository';
 import IMailProvider from '@shared/container/providers/MailProvider/models/IMailProvider';
-import AppError from '@shared/error/AppError';
 
 interface IRequest {
     email: string;
@@ -28,7 +27,8 @@ class SendForgotPasswordEmailService {
         const user = await this.userRepository.findByEmail(email);
 
         if (!user) {
-            throw new AppError('User does not exists. ');
+            // Não revela se o e-mail existe (evita enumeração de usuários)
+            return;
         }
 
         const { token } = await this.userTokenRepository.generate(user.id);
@@ -40,7 +40,10 @@ class SendForgotPasswordEmailService {
             'forgot_password.hbs'
         );
 
-        await this.mailProvider.sendMail({
+        // Não aguarda o envio: evita diferença de tempo entre e-mail existente
+        // e inexistente (enumeração de usuários). Falhas são apenas logadas.
+        this.mailProvider
+            .sendMail({
             to: {
                 name: user.name,
                 email: user.email,
@@ -53,8 +56,11 @@ class SendForgotPasswordEmailService {
                 link: `${process.env.APP_WEB_URL}/reset-password?token=${token}`,
             },
         },
-        });
-}
+        })
+            .catch(err => {
+                console.error('Failed to send forgot password email', err);
+            });
+    }
 }
 
 export default SendForgotPasswordEmailService;

@@ -11,4 +11,4 @@ tmp/uploads/*
 temp/
 .env
 coverage
-ormconfig.json
+dist/

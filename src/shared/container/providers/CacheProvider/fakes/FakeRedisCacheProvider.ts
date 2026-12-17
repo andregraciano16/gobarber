@@ -1,6 +1,4 @@
-import Redis, { Redis as RedisClient } from 'ioredis';
 import ICacheProvider from '../models/ICacheProvider';
-import cacheConfig from '@config/cache';
 
 interface ICacheData {
     [key: string]: string;

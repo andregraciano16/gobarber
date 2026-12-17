@@ -19,7 +19,7 @@ describe('ListProviderMonthAvailabilityService', () => {
 
     it('should be able to list month availability from provider', async () => {
         // O servico usa new Date(); fixa o "agora" para o teste ser deterministico.
-        jest.useFakeTimers('modern');
+        jest.useFakeTimers();
         jest.setSystemTime(new Date(2020, 4, 10, 11).getTime());
 
         await fakeAppointmentsRepository.create({

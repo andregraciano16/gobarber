@@ -1,4 +1,5 @@
-import { getRepository, Repository, Raw } from 'typeorm';
+import { Repository, Raw } from 'typeorm';
+import AppDataSource from '@shared/infra/typeorm/data-source';
 import IAppointmentRepository from '@modules/appointments/repositories/IAppointmentsRepository';
 import Appointment from '../entities/Appointment';
 import ICreateAppointmentDTO from '@modules/appointments/dtos/ICreateAppointmentDTO';
@@ -9,7 +10,7 @@ class AppointmentsRepository implements IAppointmentRepository {
     private ormRepository: Repository<Appointment>;
 
     constructor() {
-        this.ormRepository = getRepository(Appointment, 'postgres');
+        this.ormRepository = AppDataSource.getRepository(Appointment);
     }
 
     public async findByDate(date: Date, providerId: string): Promise<Appointment | undefined> {
@@ -17,7 +18,7 @@ class AppointmentsRepository implements IAppointmentRepository {
         const findAppointment = await this.ormRepository.findOne({
             where: { date, providerId },
         });
-        return findAppointment;
+        return findAppointment ?? undefined;
     }
 
     public async findAllInMonthFromProvider({ providerId, month, year }: IFindAllInMonthFromProviderDTO): Promise<Appointment[]>{
@@ -25,7 +26,10 @@ class AppointmentsRepository implements IAppointmentRepository {
         const appointment = this.ormRepository.find({
             where: {
                 providerId,
-                date: Raw(dateFieldName => `to_char(${dateFieldName}, 'MM-YYYY') = '${parsedMonth}-${year}'`),
+                date: Raw(
+                    (dateFieldName: string) => `to_char(${dateFieldName}, 'MM-YYYY') = :monthYear`,
+                    { monthYear: `${parsedMonth}-${year}` },
+                ),
             }
         });
         return appointment;
@@ -38,7 +42,10 @@ class AppointmentsRepository implements IAppointmentRepository {
         const appointment = this.ormRepository.find({
             where: {
                 providerId,
-                date: Raw(dateFieldName => `to_char(${dateFieldName}, 'DD-MM-YYYY') = '${parsedDay}-${parsedMonth}-${year}'`),
+                date: Raw(
+                    (dateFieldName: string) => `to_char(${dateFieldName}, 'DD-MM-YYYY') = :dayMonthYear`,
+                    { dayMonthYear: `${parsedDay}-${parsedMonth}-${year}` },
+                ),
             },
             relations: ['user'],
             order: {

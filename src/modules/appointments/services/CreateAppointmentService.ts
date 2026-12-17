@@ -51,7 +51,7 @@ class CreateAppointmentService {
         if (findAppointmentInSameDate) {
             throw new AppError('This appointment is already booked');
         }
-        const appointment = this.appointmentsRepository.create({
+        const appointment = await this.appointmentsRepository.create({
             providerId,
             userId,
             date: appointmentDate,
@@ -67,7 +67,6 @@ class CreateAppointmentService {
         await this.cacheProvider.invalidate(
             `provider-appointments:${providerId}:${format(appointmentDate, 'yyyy-M-d')}`
         );
-        console.log(`provider-appointments:${providerId}:${format(appointmentDate, 'yyyy-M-d')}`);
 
         return appointment;
     }
