@@ -3,23 +3,34 @@ import 'dotenv/config';
 
 import '@shared/container';
 import 'express-async-errors';
-import '../typeorm';
+import initializeDataSource from '../typeorm';
 
 import express, { Request, Response, NextFunction } from 'express';
 import cors from 'cors';
+import { MulterError } from 'multer';
 
 import {errors} from 'celebrate';
 
 import routes from './routes';
 import uploadConfig from '../../../config/upload';
 import AppError from '../../error/AppError';
-import rateLimiter from './middlewares/rateLimiter';
+import createRateLimiter from './middlewares/rateLimiter';
 
 const app = express();
 app.use(cors());
 app.use(express.json());
-app.use('/files', express.static(uploadConfig.uploadFolder));
-app.use(rateLimiter);
+app.use(
+    '/files',
+    express.static(uploadConfig.uploadFolder, {
+        setHeaders: res => {
+            res.setHeader('X-Content-Type-Options', 'nosniff');
+            res.setHeader('Content-Security-Policy', "default-src 'none'");
+        },
+    }),
+);
+if (process.env.RATE_LIMIT_ENABLED === 'true') {
+    app.use(createRateLimiter());
+}
 app.use(routes);
 
 app.use(errors());
@@ -32,6 +43,13 @@ app.use(
                 message: err.message,
             });
         }
+        if (err instanceof MulterError) {
+            const statusCode = err.code === 'LIMIT_FILE_SIZE' ? 413 : 400;
+            return response.status(statusCode).json({
+                status: 'error',
+                message: err.code === 'LIMIT_FILE_SIZE' ? 'File too large (max 2MB)' : 'Invalid upload',
+            });
+        }
         console.error(err);
         return response.status(500).json({
             status: 'error',
@@ -40,4 +58,11 @@ app.use(
     },
 );
 
-app.listen(3333, () => console.log(' Server started on port 3333!'));
+initializeDataSource()
+    .then(() => {
+        app.listen(3333, () => console.log(' Server started on port 3333!'));
+    })
+    .catch(err => {
+        console.error('Failed to initialize the database connection', err);
+        process.exit(1);
+    });

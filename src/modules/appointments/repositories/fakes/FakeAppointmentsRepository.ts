@@ -4,7 +4,7 @@ import ICreateAppointmentDTO from '@modules/appointments/dtos/ICreateAppointment
 import IFindAllInMonthFromProviderDTO from '../../dtos/IFindAllInMonthFromProviderDTO';
 import IFindAllInDayFromProviderDTO from '../../dtos/IFindAllInDayFromProviderDTO';
 
-import { uuid } from 'uuidv4';
+import { randomUUID } from 'crypto';
 import { getDate, getMonth, getYear, isEqual } from 'date-fns';
 
 class AppointmentsRepository implements IAppointmentRepository {
@@ -41,7 +41,7 @@ class AppointmentsRepository implements IAppointmentRepository {
     public async create({ providerId, userId, date }: ICreateAppointmentDTO): Promise<Appointment> {
         const appointment = new Appointment();
 
-        Object.assign(appointment, { id: uuid(), date, providerId, userId });
+        Object.assign(appointment, { id: randomUUID(), date, providerId, userId });
 
         this.appointments.push(appointment);
 

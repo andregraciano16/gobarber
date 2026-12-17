@@ -15,7 +15,7 @@ profileRouter.put('/',
             email: Joi.string().email().required(),
             name: Joi.string().required(),
             oldPassword: Joi.string(),
-            password: Joi.string(),
+            password: Joi.string().min(6),
             passwordConfirmation: Joi.string().valid(Joi.ref('password')),
         }
     }),

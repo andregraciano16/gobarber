@@ -1,4 +1,5 @@
-import { getRepository, Not, Repository } from 'typeorm';
+import { Not, Repository } from 'typeorm';
+import AppDataSource from '@shared/infra/typeorm/data-source';
 import IUserRepository from '@modules/users/repositories/IUserRepository';
 import User from '../entities/User';
 import ICreateUserDTO from '@modules/users/dtos/ICreateUserDTO';
@@ -8,19 +9,19 @@ class UsersRepository implements IUserRepository {
     private ormRepository: Repository<User>;
 
     constructor() {
-        this.ormRepository = getRepository(User, 'postgres');
+        this.ormRepository = AppDataSource.getRepository(User);
     }
 
     public async findByEmail(email: string): Promise<User | undefined> {
         const user = await this.ormRepository.findOne({
             where: { email }
         });
-        return user;
+        return user ?? undefined;
     }
 
     public async findById(id: string): Promise<User | undefined> {
-        const user = await this.ormRepository.findOne(id);
-        return user;
+        const user = await this.ormRepository.findOneBy({ id });
+        return user ?? undefined;
     }
 
     public async create(userData: ICreateUserDTO): Promise<User>{

@@ -20,7 +20,7 @@ passwordRouter.post('/reset',
     celebrate({
         [Segments.BODY]: {
             token: Joi.string().uuid().required(),
-            password: Joi.string().required(),
+            password: Joi.string().min(6).required(),
             passwordConfirmation: Joi.string().required().valid(Joi.ref('password')),
 
         }

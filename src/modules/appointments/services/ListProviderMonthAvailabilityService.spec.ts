@@ -13,7 +13,14 @@ describe('ListProviderMonthAvailabilityService', () => {
         listProviderMonthAvailability = new ListProviderMonthAvailabilityService(fakeAppointmentsRepository);
     });
 
+    afterEach(() => {
+        jest.useRealTimers();
+    });
+
     it('should be able to list month availability from provider', async () => {
+        // O servico usa new Date(); fixa o "agora" para o teste ser deterministico.
+        jest.useFakeTimers();
+        jest.setSystemTime(new Date(2020, 4, 10, 11).getTime());
 
         await fakeAppointmentsRepository.create({
             providerId: 'user',
@@ -84,7 +91,7 @@ describe('ListProviderMonthAvailabilityService', () => {
         const availability =  await listProviderMonthAvailability.execute({
             providerId: 'user',
             year: 2020,
-            month: 4,
+            month: 5,
         });
 
         expect(availability).toEqual(

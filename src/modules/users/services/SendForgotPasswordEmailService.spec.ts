@@ -1,4 +1,3 @@
-import AppError from '@shared/error/AppError';
 import FakeUserRepository from '../repositories/fakes/FakeUsersRepository';
 import FakeUserTokenRepository from '../repositories/fakes/FakeUserTokenRepository';
 import FakeMailProvider from '@shared/container/providers/MailProvider/fakes/FakeMailProvider';
@@ -40,10 +39,14 @@ describe('SendForgotPasswordEmail', () => {
 
     });
 
-    it('should be able to recover a non existing user password', async () => {
+    it('should not send email nor throw for a non existing user', async () => {
+        const sendMail = jest.spyOn(fakeMailProvider, 'sendMail');
+
         await expect(sendForgotPasswordEmail.execute({
             email: 'Johndoe@exemple.com',
-        })).rejects.toBeInstanceOf(AppError);
+        })).resolves.toBeUndefined();
+
+        expect(sendMail).not.toHaveBeenCalled();
     });
 
     it('should generate a forgot password token', async () => {
@@ -58,5 +61,32 @@ describe('SendForgotPasswordEmail', () => {
             email: 'Johndoe@exemple.com',
         });
         expect(generateToken).toHaveBeenCalledWith(user.id);
+    });
+
+    it('should not wait for nor fail because of the email delivery', async () => {
+        const consoleError = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+        let resolveSend: () => void = () => undefined;
+        jest.spyOn(fakeMailProvider, 'sendMail').mockImplementationOnce(
+            () => new Promise<void>(resolve => { resolveSend = resolve; }),
+        );
+        await fakeUserRepository.create({
+            name: 'John Doe',
+            email: 'Johndoe@exemple.com',
+            password: '123456',
+        });
+
+        await expect(sendForgotPasswordEmail.execute({
+            email: 'Johndoe@exemple.com',
+        })).resolves.toBeUndefined();
+        resolveSend();
+
+        jest.spyOn(fakeMailProvider, 'sendMail').mockRejectedValueOnce(new Error('smtp down'));
+        await expect(sendForgotPasswordEmail.execute({
+            email: 'Johndoe@exemple.com',
+        })).resolves.toBeUndefined();
+        await new Promise(resolve => setImmediate(resolve));
+
+        expect(consoleError).toHaveBeenCalled();
+        consoleError.mockRestore();
     });
 })

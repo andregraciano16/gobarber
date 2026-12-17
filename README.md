@@ -42,7 +42,7 @@
 **RNF**
 
 - Os agendamentos do prestador no dia devem ser armazenados em cache.
-- As notificações do prestador devem ser armazenados no MongoDB.
+- As notificações do prestador devem ser armazenadas no Postgres (tabela `notifications`).
 - As notificações do prestador devem ser enviadas em tempo-real utilizando Socket.io.
 
 **RN**
@@ -69,3 +69,42 @@
 - O usuário não pode agendar em um horário já ocupado.
 - O usuário não pode agendar em um horário que já passou.
 - O usuário não pode agendar serviço consigo mesmo.
+
+# Como rodar (desenvolvimento)
+
+1. Suba os serviços: `docker compose up -d` (Postgres 16 e Redis 7, publicados em 127.0.0.1).
+2. Copie `.env.example` para `.env` e preencha `APP_SECRET`. A conexão com o banco usa `DB_HOST`, `DB_PORT`, `DB_USER`, `DB_PASS` e `DB_NAME` (use `127.0.0.1`, não `localhost`).
+3. Instale as dependências: `yarn`.
+4. Rode as migrations: `yarn migration:run`.
+5. Suba a API: `yarn dev:server` (ou `yarn build && yarn start`).
+
+## Migrations (TypeORM 0.3)
+
+O DataSource fica em `src/shared/infra/typeorm/data-source.ts`; os scripts abaixo já passam `-d` para o CLI.
+
+- `yarn migration:run` — executa as pendentes
+- `yarn migration:revert` — desfaz a última
+- `yarn migration:show` — lista o estado
+- `yarn migration:create src/shared/infra/typeorm/migrations/NomeDaMigration` — cria uma migration vazia
+- `yarn migration:generate src/shared/infra/typeorm/migrations/NomeDaMigration` — gera a partir das entidades (revise o resultado: as entidades antigas divergem das migrations em FKs e nulabilidade)
+
+Para usar outro banco (por exemplo, um banco descartável de testes), sobrescreva a variável: `DB_NAME=outro_banco yarn migration:run`.
+
+## Variáveis de ambiente
+
+| Variável | Descrição | Padrão |
+| --- | --- | --- |
+| `APP_SECRET` | Segredo do JWT (obrigatória) | - |
+| `APP_WEB_URL` / `APP_API_URL` | URLs do front e da API (links de e-mail e avatar) | - |
+| `DB_HOST` / `DB_PORT` | Postgres | `127.0.0.1` / `5432` |
+| `DB_USER` / `DB_PASS` / `DB_NAME` | Credenciais e banco (obrigatórias; a API não sobe sem elas) | - |
+| `REDIS_HOST` / `REDIS_PORT` / `REDIS_PASS` | Redis (cache e rate limit) | - / `6379` / vazio |
+| `RATE_LIMIT_ENABLED` | `true` ativa o limitador global (5 requisições a cada 5 s por IP) | `false` |
+
+## Notificações (migração do Mongo)
+
+As notificações agora ficam no Postgres. As notificações antigas que estavam no MongoDB **não são migradas** automaticamente.
+
+## Upload de avatar
+
+`PATCH /users/avatar` aceita apenas JPEG, PNG ou WebP, com até 2 MB (400 para tipo inválido, 413 para arquivo grande).

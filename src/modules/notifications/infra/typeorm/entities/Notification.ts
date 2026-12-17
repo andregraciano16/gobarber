@@ -1,17 +1,15 @@
 import {
-    ObjectID,
     Entity,
     Column,
+    PrimaryGeneratedColumn,
     CreateDateColumn,
-    UpdateDateColumn, 
-    ObjectIdColumn
+    UpdateDateColumn,
 } from 'typeorm';
 
 @Entity('notifications')
 class Notification {
-
-    @ObjectIdColumn()
-    id: ObjectID;
+    @PrimaryGeneratedColumn('uuid')
+    id: string;
 
     @Column()
     content: string;
@@ -27,7 +25,6 @@ class Notification {
 
     @UpdateDateColumn()
     updated_at: Date;
-
 }
 
 export default Notification;

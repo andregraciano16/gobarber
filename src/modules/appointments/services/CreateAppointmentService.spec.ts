@@ -37,6 +37,36 @@ describe('CreateAppointment', () => {
         expect(appointment).toHaveProperty('id');
         expect(appointment.providerId).toBe('12345678945');
 
+        const persisted = await fakeAppointmentRepository.findByDate(
+            new Date(2020, 4, 10, 13),
+            '12345678945',
+        );
+        expect(persisted).toBe(appointment);
+        expect(persisted?.userId).toBe('user');
+
+    });
+
+    it('should notify the provider when an appointment is created', async () => {
+        jest.spyOn(Date, 'now').mockImplementationOnce(() => {
+            return new Date(2020, 4, 10, 12).getTime();
+        });
+        const createNotification = jest.spyOn(fakeNotificationRepository, 'create');
+
+        await createAppointment.execute({
+            date: new Date(2020, 4, 10, 13),
+            userId: 'user',
+            providerId: '12345678945'
+        });
+
+        expect(createNotification).toHaveBeenCalledWith({
+            recipient_id: '12345678945',
+            content: 'Novo agendamento para dia 10/05/2020 às 13:00h',
+        });
+        const notification = await createNotification.mock.results[0].value;
+        expect(notification.id).toMatch(
+            /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/,
+        );
+        expect(notification.read).toBe(false);
     });
 
     it('should be able to create two appointments on the same time', async () => {
@@ -114,5 +144,25 @@ describe('CreateAppointment', () => {
  
      });
 
+    it('should not create a notification nor invalidate cache if saving the appointment fails', async () => {
+        jest.spyOn(Date, 'now').mockImplementationOnce(() => {
+            return new Date(2020, 4, 10, 12).getTime();
+        });
+        const failure = new Error('db down');
+        jest.spyOn(fakeAppointmentRepository, 'create').mockRejectedValueOnce(failure);
+        const createNotification = jest.spyOn(fakeNotificationRepository, 'create');
+        const invalidate = jest.spyOn(fakeCacheProvider, 'invalidate');
+
+        await expect(
+            createAppointment.execute({
+                date: new Date(2020, 4, 10, 13),
+                userId: 'user',
+                providerId: '12345678945',
+            }),
+        ).rejects.toBe(failure);
+
+        expect(createNotification).not.toHaveBeenCalled();
+        expect(invalidate).not.toHaveBeenCalled();
+    });
 
 })

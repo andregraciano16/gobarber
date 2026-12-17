@@ -44,6 +44,7 @@ class AuthenticateUserService {
         const { secret, expiresIn } = authConfig.jwt;
 
         const token = sign({}, secret, {
+            algorithm: 'HS256',
             subject: user.id,
             expiresIn,
         });

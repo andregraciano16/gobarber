@@ -8,28 +8,39 @@ import IMailTemplateProvider from '@shared/container/providers/MailTemplateProvi
 
 @injectable()
 export default class EtherealMailProvider implements IMailProvider {
-    private client: Transporter;
+    private client?: Promise<Transporter>;
 
     constructor(
         @inject('MailTemplateProvider')
         private mailTemplateProvider: IMailTemplateProvider,
-    ) {
-        nodemailer.createTestAccount().then(account => {
-            const transporter = nodemailer.createTransport({
-                host: account.smtp.host,
-                port: account.smtp.port,
-                secure: account.smtp.secure,
-                auth: {
-                    user: account.user,
-                    pass: account.pass,
-                },
-            });
-            this.client = transporter;
-        });
+    ) {}
+
+    // Cria a conta Ethereal no primeiro envio; se falhar, permite nova tentativa.
+    private getClient(): Promise<Transporter> {
+        if (!this.client) {
+            this.client = nodemailer
+                .createTestAccount()
+                .then(account =>
+                    nodemailer.createTransport({
+                        host: account.smtp.host,
+                        port: account.smtp.port,
+                        secure: account.smtp.secure,
+                        auth: {
+                            user: account.user,
+                            pass: account.pass,
+                        },
+                    }),
+                )
+                .catch(err => {
+                    this.client = undefined;
+                    throw err;
+                });
+        }
+        return this.client;
     }
 
     public async sendMail({to, from, subject, templateData}: ISendMailDTO): Promise<void> {
-        const message = await this.client.sendMail({
+        const message = await (await this.getClient()).sendMail({
             from: {
                 name: from?.email    || 'Equipe GoBarber',
                 address: from?.email || 'equipe@gobarber.com.br',

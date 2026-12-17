@@ -1,11 +1,10 @@
 {
   "compilerOptions": {
-    "target": "es5",
+    "target": "ES2022",
     "module": "commonjs",
     "outDir": "./dist",
     "rootDir": "./src",
     "strict": true,
-    "allowJs": true,
     "strictPropertyInitialization": false,
     "esModuleInterop": true,
     "experimentalDecorators": true,
@@ -23,5 +22,6 @@
       "./src/@types",
       "./node_modules/@types"
     ]
-  }
+  },
+  "include": ["src"]
 }

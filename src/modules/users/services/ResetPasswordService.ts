@@ -47,6 +47,7 @@ class ResetPasswordService {
 
         user.password = await this.hashProvider.generateHash(password);
         await this.userRepository.save(user);
+        await this.userTokenRepository.deleteAllByUserId(user.id);
     }
 }
 
