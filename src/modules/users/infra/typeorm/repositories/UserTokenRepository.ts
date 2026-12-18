@@ -2,7 +2,6 @@ import { Repository } from 'typeorm';
 import AppDataSource from '@shared/infra/typeorm/data-source';
 import IUserTokenRepository from '@modules/users/repositories/IUserTokenRepository';
 import UserToken from '../entities/UserToken';
-import ICreateUserDTO from '@modules/users/dtos/ICreateUserDTO';
 
 class UsersTokenRepository implements IUserTokenRepository {
     private ormRepository: Repository<UserToken>;

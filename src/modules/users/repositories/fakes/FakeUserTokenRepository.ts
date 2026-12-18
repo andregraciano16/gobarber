@@ -1,6 +1,5 @@
 import { randomUUID } from 'crypto';
 import IUserTokenRepository from '@modules/users/repositories/IUserTokenRepository';
-import User from '../../infra/typeorm/entities/User';
 import UserToken from '@modules/users/infra/typeorm/entities/UserToken';
 
 
