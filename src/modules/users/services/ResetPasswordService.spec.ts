@@ -3,14 +3,12 @@ import FakeUserRepository from '../repositories/fakes/FakeUsersRepository';
 import FakeHashProvider from '../providers/HashProvider/fakes/FakeHashProvider';
 
 import FakeUserTokenRepository from '../repositories/fakes/FakeUserTokenRepository';
-import FakeMailProvider from '@shared/container/providers/MailProvider/fakes/FakeMailProvider';
 
 import ResetPasswordService from './ResetPasswordService';
 
 describe('ResetPasswordService', () => {
 
     let fakeUserRepository: FakeUserRepository;
-    let fakeMailProvider: FakeMailProvider;
     let fakeHashProvider: FakeHashProvider;
     let fakeUserTokenRepository: FakeUserTokenRepository;
     let resetPassword: ResetPasswordService;
@@ -18,7 +16,6 @@ describe('ResetPasswordService', () => {
     beforeEach(() => {
 
         fakeUserRepository = new FakeUserRepository();
-        fakeMailProvider = new FakeMailProvider();
         fakeHashProvider = new FakeHashProvider();
         fakeUserTokenRepository = new FakeUserTokenRepository();
         resetPassword = new ResetPasswordService(

@@ -36,6 +36,7 @@ app.use(routes);
 app.use(errors());
 
 app.use(
+    // eslint-disable-next-line @typescript-eslint/no-unused-vars -- Express só reconhece error handler com 4 parâmetros
     (err: Error, request: Request, response: Response, next: NextFunction) => {
         if (err instanceof AppError) {
             return response.status(err.statusCode).json({

@@ -32,7 +32,7 @@ describe('SendForgotPasswordEmail', () => {
             email: 'Johndoe@exemple.com',
             password: '123456',
         });
-        const user = await sendForgotPasswordEmail.execute({
+        await sendForgotPasswordEmail.execute({
             email: 'Johndoe@exemple.com',
         });
         expect(sendMail).toHaveBeenCalled();
