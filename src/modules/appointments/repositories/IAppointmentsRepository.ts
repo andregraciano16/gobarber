@@ -5,6 +5,7 @@ import IFindAllInDayFromProviderDTO from '../dtos/IFindAllInDayFromProviderDTO';
 
 export default interface IAppointmentsRepository {
 
+    /** Rejeita com AppointmentAlreadyBookedError se o prestador já tiver agendamento na data. */
     create(data: ICreateAppointmentDTO): Promise<Appointment>;
 
     findByDate(date: Date, provider_id: string): Promise<Appointment | undefined>;
