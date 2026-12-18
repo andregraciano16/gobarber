@@ -2,6 +2,7 @@ import { injectable, inject } from 'tsyringe';
 
 import User from '../infra/typeorm/entities/User';
 import AppError from '../../../shared/error/AppError';
+import EmailAlreadyInUseError from '../errors/EmailAlreadyInUseError';
 import IUserRepository from '../repositories/IUserRepository';
 import IHashPovider from '../providers/HashProvider/models/IHashProvider';
 import ICacheProvider from '@shared/container/providers/CacheProvider/models/ICacheProvider';
@@ -41,6 +42,11 @@ class CreateUserService {
             name,
             email,
             password: hashedPassword,
+        }).catch(err => {
+            // Outro cadastro gravou o mesmo e-mail depois da consulta acima.
+            throw err instanceof EmailAlreadyInUseError
+                ? new AppError('Email address already used. ')
+                : err;
         });
         await this.cacheProvider.invalidatePrefix(`providers-list`);
         return user;

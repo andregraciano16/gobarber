@@ -1,9 +1,26 @@
-import { Not, Repository } from 'typeorm';
+import { Not, QueryFailedError, Repository } from 'typeorm';
 import AppDataSource from '@shared/infra/typeorm/data-source';
 import IUserRepository from '@modules/users/repositories/IUserRepository';
+import EmailAlreadyInUseError from '@modules/users/errors/EmailAlreadyInUseError';
+import normalizeEmail from '@modules/users/utils/normalizeEmail';
 import User from '../entities/User';
 import ICreateUserDTO from '@modules/users/dtos/ICreateUserDTO';
 import IFindAllProvidersDTO from '@modules/users/dtos/IFindAllProvidersDTO';
+
+const PG_UNIQUE_VIOLATION = '23505';
+
+// Identifica a violação pela chave, e não pelo nome: a restrição original de users.email teve o nome
+// gerado pelo TypeORM e pode variar entre ambientes. O Postgres informa a chave no início do detalhe:
+// "Key (email)=(...)" na restrição original e "Key (lower(email::text))=(...)" no índice sem caixa.
+const EMAIL_KEY = /^[^(]*\((?:email|lower\(\(?email\)?::text\))\)=/;
+
+function isEmailInUseViolation(err: unknown): boolean {
+    if (!(err instanceof QueryFailedError)) {
+        return false;
+    }
+    const { code, table, detail } = err.driverError as { code?: string; table?: string; detail?: string };
+    return code === PG_UNIQUE_VIOLATION && table === 'users' && EMAIL_KEY.test(detail ?? '');
+}
 
 class UsersRepository implements IUserRepository {
     private ormRepository: Repository<User>;
@@ -14,7 +31,7 @@ class UsersRepository implements IUserRepository {
 
     public async findByEmail(email: string): Promise<User | undefined> {
         const user = await this.ormRepository.findOne({
-            where: { email }
+            where: { email: normalizeEmail(email) }
         });
         return user ?? undefined;
     }
@@ -25,13 +42,11 @@ class UsersRepository implements IUserRepository {
     }
 
     public async create(userData: ICreateUserDTO): Promise<User>{
-        const appointment = this.ormRepository.create(userData);
-        await this.ormRepository.save(appointment);
-        return appointment;
+        return this.persist(this.ormRepository.create(userData));
     }
 
     public async save(user: User): Promise<User> {
-        return this.ormRepository.save(user);
+        return this.persist(user);
     }
 
     public async findAllProviders({ exceptUserId }: IFindAllProvidersDTO): Promise<User[]> {
@@ -46,6 +61,19 @@ class UsersRepository implements IUserRepository {
             users = await this.ormRepository.find();
         }
         return users;
+    }
+
+    private async persist(user: User): Promise<User> {
+        user.email = normalizeEmail(user.email);
+        try {
+            return await this.ormRepository.save(user);
+        } catch (err) {
+            // Outra requisição gravou o mesmo e-mail depois da consulta prévia do serviço.
+            if (isEmailInUseViolation(err)) {
+                throw new EmailAlreadyInUseError();
+            }
+            throw err;
+        }
     }
 }
 

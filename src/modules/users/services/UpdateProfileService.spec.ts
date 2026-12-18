@@ -1,3 +1,4 @@
+import AppError from '@shared/error/AppError';
 import FakeHashProvider from '../providers/HashProvider/fakes/FakeHashProvider';
 import FakeUserRepository from '../repositories/fakes/FakeUsersRepository';
 import UpdateProfileService from './UpdateProfileService';
@@ -234,10 +235,66 @@ describe('UpdateProfile', () => {
         ).rejects.toMatchObject({ message: 'Old password does not match' });
     });
 
-    it('shold require the old password when only the email case changes', async () => {
+    it('shold not require the old password when only the email case changes', async () => {
         const user = await fakeUserRepository.create({
             name: 'John Doe',
             email: 'johndoe@exemple.com',
+            password: '123456',
+        });
+
+        const updatedUser = await updateProfile.execute({
+            userId: user.id,
+            name: 'John Trê',
+            email: 'JohnDoe@Exemple.com',
+        });
+
+        expect(updatedUser.name).toBe('John Trê');
+        expect(updatedUser.email).toBe('johndoe@exemple.com');
+    });
+
+    it('shold not require the old password when the stored email still has uppercase letters', async () => {
+        const user = await fakeUserRepository.create({
+            name: 'John Doe',
+            email: 'johndoe@exemple.com',
+            password: '123456',
+        });
+        user.email = 'JohnDoe@exemple.com';
+
+        const updatedUser = await updateProfile.execute({
+            userId: user.id,
+            name: 'John Doe',
+            email: 'johndoe@exemple.com',
+        });
+
+        expect(updatedUser.email).toBe('johndoe@exemple.com');
+    });
+
+    it('shold store the new email in lowercase', async () => {
+        const user = await fakeUserRepository.create({
+            name: 'John Doe',
+            email: 'johndoe@exemple.com',
+            password: '123456',
+        });
+
+        const updatedUser = await updateProfile.execute({
+            userId: user.id,
+            name: 'John Doe',
+            email: 'JohnTre@Exemple.com',
+            oldPassword: '123456',
+        });
+
+        expect(updatedUser.email).toBe('johntre@exemple.com');
+    });
+
+    it('shold not be able to change to another user email that differs only by case', async () => {
+        await fakeUserRepository.create({
+            name: 'John Doe',
+            email: 'johndoe@exemple.com',
+            password: '123456',
+        });
+        const user = await fakeUserRepository.create({
+            name: 'Test',
+            email: 'test@exemple.com',
             password: '123456',
         });
         const save = jest.spyOn(fakeUserRepository, 'save');
@@ -245,15 +302,43 @@ describe('UpdateProfile', () => {
         await expect(
             updateProfile.execute({
                 userId: user.id,
-                name: 'John Doe',
-                email: 'JohnDoe@exemple.com',
+                name: 'Changed',
+                email: 'JohnDoe@Exemple.com',
+                oldPassword: '123456',
             }),
-        ).rejects.toMatchObject({
-            message: 'You need to inform the old password to change the email',
+        ).rejects.toMatchObject({ message: 'Email already in use', statusCode: 400 });
+
+        const stored = await fakeUserRepository.findById(user.id);
+        expect(save).not.toHaveBeenCalled();
+        expect(stored?.name).toBe('Test');
+        expect(stored?.email).toBe('test@exemple.com');
+    });
+
+    it('shold return email in use when another request takes the email after the check', async () => {
+        const user = await fakeUserRepository.create({
+            name: 'Test',
+            email: 'test@exemple.com',
+            password: '123456',
+        });
+        await fakeUserRepository.create({
+            name: 'John Doe',
+            email: 'johndoe@exemple.com',
+            password: '123456',
+        });
+        jest.spyOn(fakeUserRepository, 'findByEmail').mockResolvedValueOnce(undefined);
+
+        const promise = updateProfile.execute({
+            userId: user.id,
+            name: 'Test',
+            email: 'johndoe@exemple.com',
+            oldPassword: '123456',
         });
 
-        expect(save).not.toHaveBeenCalled();
-        expect((await fakeUserRepository.findById(user.id))?.email).toBe('johndoe@exemple.com');
+        await expect(promise).rejects.toBeInstanceOf(AppError);
+        await expect(promise).rejects.toMatchObject({
+            message: 'Email already in use',
+            statusCode: 400,
+        });
     });
 
     it('shold not change anything when the new email is in use, even if the password is right', async () => {

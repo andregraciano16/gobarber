@@ -37,6 +37,21 @@ describe('AuthenticateUser', () => {
 
     });
 
+    it('should authenticate regardless of the email case', async () => {
+        const user = await fakeUserRepository.create({
+            name: 'John Doe',
+            email: 'johndoe@exemple.com',
+            password: '123456',
+        });
+
+        const response = await authenticateUser.execute({
+            email: 'JohnDoe@Exemple.com',
+            password: '123456',
+        });
+
+        expect(response.user.id).toBe(user.id);
+    });
+
     it('should be able to authenticate with non existing user', async () => {
 
         await expect(authenticateUser.execute({

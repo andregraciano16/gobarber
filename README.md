@@ -27,6 +27,7 @@
 **RN**
 
 - O usuário não pode alterar seu e-mail para um e-mail já utilizado.
+- E-mails não diferenciam maiúsculas de minúsculas (são gravados em minúsculas) no cadastro, no login, na recuperação de senha e no perfil; mudar só a caixa do próprio e-mail não exige a senha.
 - Para alterar seu e-mail, o usuário deve informar sua senha atual.
 - Para atualizar sua senha, o usuário deve atualizar sua senha antiga.
 - Para atualizar sua senha, o usuário precisa confirmar a nova senha.
@@ -88,6 +89,12 @@ O DataSource fica em `src/shared/infra/typeorm/data-source.ts`; os scripts abaix
 - `yarn migration:show` — lista o estado
 - `yarn migration:create src/shared/infra/typeorm/migrations/NomeDaMigration` — cria uma migration vazia
 - `yarn migration:generate src/shared/infra/typeorm/migrations/NomeDaMigration` — gera a partir das entidades (revise o resultado: as entidades antigas divergem das migrations em FKs e nulabilidade)
+
+**Implantação dos e-mails sem diferenciar maiúsculas** (`AddCaseInsensitiveUniqueEmailToUsers`):
+
+1. Confira se há repetidos e resolva-os: `SELECT LOWER(email), COUNT(*) FROM users GROUP BY LOWER(email) HAVING COUNT(*) > 1;`
+2. Pare a API e rode `yarn migration:run`.
+3. Só então suba o código novo. Se a migration abortar, não suba: nada foi alterado, e a mensagem diz o que corrigir.
 
 Para usar outro banco (por exemplo, um banco descartável de testes), sobrescreva a variável: `DB_NAME=outro_banco yarn migration:run`.
 
