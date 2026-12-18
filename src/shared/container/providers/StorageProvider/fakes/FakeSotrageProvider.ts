@@ -16,6 +16,10 @@ class FakeStorageProvider implements IStorageProvider {
 
         this.storage.splice(findIndex, 1);
     }
+
+    public async discardTempFile(): Promise<void> {
+        // no-op: the fake keeps no temp files
+    }
 }
 
 export default FakeStorageProvider;
