@@ -27,6 +27,7 @@
 **RN**
 
 - O usuário não pode alterar seu e-mail para um e-mail já utilizado.
+- Para alterar seu e-mail, o usuário deve informar sua senha atual.
 - Para atualizar sua senha, o usuário deve atualizar sua senha antiga.
 - Para atualizar sua senha, o usuário precisa confirmar a nova senha.
 

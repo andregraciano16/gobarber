@@ -30,31 +30,44 @@ class UpdateProfileService {
             throw new AppError('User not found')
         }
 
-        const userWithUpdateEmail = await this.userRepository.findByEmail(email);
-
-        if (userWithUpdateEmail && userWithUpdateEmail.id !== user.id) {
-            throw new AppError('Email already in use');
-        }
-
-        user.name = name;
-        user.email = email;
+        const emailChanged = email !== user.email;
 
         if (password && !oldPassword) {
             throw new AppError('You need to inform the old password to set a new password');
         }
 
-        if (password && oldPassword) {
+        if (emailChanged && !oldPassword) {
+            throw new AppError('You need to inform the old password to change the email');
+        }
+
+        if ((emailChanged || password) && oldPassword) {
             const checkOldPassword = await this.hashProvider.compareHash(
                 oldPassword,
                 user.password
             );
-            if(!checkOldPassword) {
-               throw new AppError('Old password does not match');
+
+            if (!checkOldPassword) {
+                throw new AppError('Old password does not match');
             }
         }
 
-        if (password) {
-            user.password = await this.hashProvider.generateHash(password);
+        if (emailChanged) {
+            const userWithUpdateEmail = await this.userRepository.findByEmail(email);
+
+            if (userWithUpdateEmail && userWithUpdateEmail.id !== user.id) {
+                throw new AppError('Email already in use');
+            }
+        }
+
+        const newPasswordHash = password
+            ? await this.hashProvider.generateHash(password)
+            : undefined;
+
+        user.name = name;
+        user.email = email;
+
+        if (newPasswordHash) {
+            user.password = newPasswordHash;
         }
 
         return this.userRepository.save(user);
