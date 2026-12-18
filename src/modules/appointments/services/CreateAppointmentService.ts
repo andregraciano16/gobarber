@@ -6,6 +6,7 @@ import Appointment from '../infra/typeorm/entities/Appointment';
 import IAppointmentsRepository from '../repositories/IAppointmentsRepository';
 import INotificationRepository from '@modules/notifications/repositories/INotificationRepository';
 import ICacheProvider from '@shared/container/providers/CacheProvider/models/ICacheProvider';
+import IUserRepository from '@modules/users/repositories/IUserRepository';
 
 
 interface IRequest {
@@ -26,6 +27,9 @@ class CreateAppointmentService {
 
         @inject('CacheProvider')
         private cacheProvider: ICacheProvider,
+
+        @inject('UserRepository')
+        private userRepository: IUserRepository,
     ) { }
 
     public async execute({ date, providerId, userId }: IRequest): Promise<Appointment> {
@@ -51,6 +55,13 @@ class CreateAppointmentService {
         if (findAppointmentInSameDate) {
             throw new AppError('This appointment is already booked');
         }
+
+        const provider = await this.userRepository.findById(providerId);
+
+        if (!provider) {
+            throw new AppError('Provider not found');
+        }
+
         const appointment = await this.appointmentsRepository.create({
             providerId,
             userId,

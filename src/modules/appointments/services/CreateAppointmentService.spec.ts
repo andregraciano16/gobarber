@@ -3,22 +3,33 @@ import FakeNotificationRepository from '@modules/notifications/repositories/fake
 import CreateAppointmentService from './CreateAppointmentService';
 import AppError from '@shared/error/AppError';
 import FakeCacheProvider from '@shared/container/providers/CacheProvider/fakes/FakeRedisCacheProvider';
+import FakeUsersRepository from '@modules/users/repositories/fakes/FakeUsersRepository';
+import User from '@modules/users/infra/typeorm/entities/User';
 
 let fakeAppointmentRepository: FakeAppointmentsRepository;
 let fakeNotificationRepository: FakeNotificationRepository;
 let createAppointment: CreateAppointmentService;
 let fakeCacheProvider: FakeCacheProvider;
+let fakeUsersRepository: FakeUsersRepository;
+let provider: User;
 
 describe('CreateAppointment', () => {
 
-    beforeEach(() => {
+    beforeEach(async () => {
         fakeAppointmentRepository = new FakeAppointmentsRepository();
         fakeNotificationRepository = new FakeNotificationRepository();
         fakeCacheProvider = new FakeCacheProvider();
+        fakeUsersRepository = new FakeUsersRepository();
+        provider = await fakeUsersRepository.create({
+            name: 'Provider',
+            email: 'provider@example.com',
+            password: '123456',
+        });
         createAppointment = new CreateAppointmentService(
             fakeAppointmentRepository,
             fakeNotificationRepository,
             fakeCacheProvider,
+            fakeUsersRepository,
         );
     });
 
@@ -31,15 +42,15 @@ describe('CreateAppointment', () => {
         const appointment = await createAppointment.execute({
             date: new Date(2020, 4, 10, 13),
             userId: 'user',
-            providerId: '12345678945'
+            providerId: provider.id
         });
 
         expect(appointment).toHaveProperty('id');
-        expect(appointment.providerId).toBe('12345678945');
+        expect(appointment.providerId).toBe(provider.id);
 
         const persisted = await fakeAppointmentRepository.findByDate(
             new Date(2020, 4, 10, 13),
-            '12345678945',
+            provider.id,
         );
         expect(persisted).toBe(appointment);
         expect(persisted?.userId).toBe('user');
@@ -55,11 +66,11 @@ describe('CreateAppointment', () => {
         await createAppointment.execute({
             date: new Date(2020, 4, 10, 13),
             userId: 'user',
-            providerId: '12345678945'
+            providerId: provider.id
         });
 
         expect(createNotification).toHaveBeenCalledWith({
-            recipient_id: '12345678945',
+            recipient_id: provider.id,
             content: 'Novo agendamento para dia 10/05/2020 às 13:00h',
         });
         const notification = await createNotification.mock.results[0].value;
@@ -78,16 +89,20 @@ describe('CreateAppointment', () => {
         await createAppointment.execute({
             date: appointmentDate,
             userId: 'user',
-            providerId: '12345678945'
+            providerId: provider.id
+        });
+
+        jest.spyOn(Date, 'now').mockImplementationOnce(() => {
+            return new Date(2020, 4, 10, 12).getTime();
         });
 
         await expect(
             createAppointment.execute({
                 date: appointmentDate,
                 userId: 'user',
-                providerId: '12345678945'
+                providerId: provider.id
             }),
-        ).rejects.toBeInstanceOf(AppError);
+        ).rejects.toMatchObject({ message: 'This appointment is already booked' });
 
     });
 
@@ -100,9 +115,9 @@ describe('CreateAppointment', () => {
             createAppointment.execute({
                 date: new Date(2020, 4, 10 , 11),
                 userId: 'user',
-                providerId: '12345678945'
+                providerId: provider.id
             }),
-        ).rejects.toBeInstanceOf(AppError);
+        ).rejects.toMatchObject({ message: "You cant't create an appointment on a past date. " });
 
     });
     
@@ -114,10 +129,10 @@ describe('CreateAppointment', () => {
          await expect(
              createAppointment.execute({
                  date: new Date(2020, 4, 10 , 13),
-                 userId: '12345678945',
-                 providerId: '12345678945'
+                 userId: provider.id,
+                 providerId: provider.id
              }),
-         ).rejects.toBeInstanceOf(AppError);
+         ).rejects.toMatchObject({ message: "You can't create appointment with yourself" });
  
      });
 
@@ -130,17 +145,17 @@ describe('CreateAppointment', () => {
              createAppointment.execute({
                  date: new Date(2020, 4, 11 , 7),
                  userId: 'user-id',
-                 providerId: 'provider-id'
+                 providerId: provider.id
              }),
-         ).rejects.toBeInstanceOf(AppError);
+         ).rejects.toMatchObject({ message: "You can't create an appointments between 8am and 5pm" });
 
          await expect(
             createAppointment.execute({
                 date: new Date(2020, 4, 11 , 18),
                 userId: 'user-id',
-                providerId: 'provider-id'
+                providerId: provider.id
             }),
-        ).rejects.toBeInstanceOf(AppError);
+        ).rejects.toMatchObject({ message: "You can't create an appointments between 8am and 5pm" });
  
      });
 
@@ -157,10 +172,35 @@ describe('CreateAppointment', () => {
             createAppointment.execute({
                 date: new Date(2020, 4, 10, 13),
                 userId: 'user',
-                providerId: '12345678945',
+                providerId: provider.id,
             }),
         ).rejects.toBe(failure);
 
+        expect(createNotification).not.toHaveBeenCalled();
+        expect(invalidate).not.toHaveBeenCalled();
+    });
+
+    it('should not be able to create an appointment with a non-existing provider', async () => {
+        jest.spyOn(Date, 'now').mockImplementationOnce(() => {
+            return new Date(2020, 4, 10, 12).getTime();
+        });
+        const createAppointmentSpy = jest.spyOn(fakeAppointmentRepository, 'create');
+        const createNotification = jest.spyOn(fakeNotificationRepository, 'create');
+        const invalidate = jest.spyOn(fakeCacheProvider, 'invalidate');
+
+        const promise = createAppointment.execute({
+            date: new Date(2020, 4, 10, 13),
+            userId: 'user',
+            providerId: 'f47ac10b-58cc-4372-a567-0e02b2c3d479',
+        });
+
+        await expect(promise).rejects.toBeInstanceOf(AppError);
+        await expect(promise).rejects.toMatchObject({
+            message: 'Provider not found',
+            statusCode: 400,
+        });
+
+        expect(createAppointmentSpy).not.toHaveBeenCalled();
         expect(createNotification).not.toHaveBeenCalled();
         expect(invalidate).not.toHaveBeenCalled();
     });
