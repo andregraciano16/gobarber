@@ -1,4 +1,3 @@
-import AppError from '@shared/error/AppError';
 import FakeHashProvider from '../providers/HashProvider/fakes/FakeHashProvider';
 import FakeUserRepository from '../repositories/fakes/FakeUsersRepository';
 import UpdateProfileService from './UpdateProfileService';
@@ -29,14 +28,166 @@ describe('UpdateProfile', () => {
         const updatedUser = await updateProfile.execute({
             userId: user.id,
             name: 'John Trê',
-            email: 'johntre@exemple.com'
+            email: 'johntre@exemple.com',
+            oldPassword: '123456',
         });
 
         expect(updatedUser.name).toBe('John Trê');
-        expect(updatedUser.email).toBe('johntre@exemple.com')
+        expect(updatedUser.email).toBe('johntre@exemple.com');
+        expect(updatedUser.password).toBe('123456');
     });
 
-    it('shold not be able to charge to another user email', async () => {
+    it('shold be able to update only the name without password', async () => {
+        const user = await fakeUserRepository.create({
+            name: 'John Doe',
+            email: 'johndoe@exemple.com',
+            password: '123456',
+        });
+
+        const updatedUser = await updateProfile.execute({
+            userId: user.id,
+            name: 'John Trê',
+            email: 'johndoe@exemple.com',
+        });
+
+        expect(updatedUser.name).toBe('John Trê');
+        expect(updatedUser.email).toBe('johndoe@exemple.com');
+        expect(updatedUser.password).toBe('123456');
+    });
+
+    it('shold ignore old password when nothing sensitive changes', async () => {
+        const user = await fakeUserRepository.create({
+            name: 'John Doe',
+            email: 'johndoe@exemple.com',
+            password: '123456',
+        });
+
+        const updatedUser = await updateProfile.execute({
+            userId: user.id,
+            name: 'John Trê',
+            email: 'johndoe@exemple.com',
+            oldPassword: 'wrong-old-password',
+        });
+
+        expect(updatedUser.name).toBe('John Trê');
+    });
+
+    it('shold not be able to change the email without old password', async () => {
+        const user = await fakeUserRepository.create({
+            name: 'John Doe',
+            email: 'johndoe@exemple.com',
+            password: '123456',
+        });
+        const save = jest.spyOn(fakeUserRepository, 'save');
+
+        await expect(
+            updateProfile.execute({
+                userId: user.id,
+                name: 'Changed',
+                email: 'johntre@exemple.com',
+            }),
+        ).rejects.toMatchObject({
+            message: 'You need to inform the old password to change the email',
+            statusCode: 400,
+        });
+
+        const stored = await fakeUserRepository.findById(user.id);
+        expect(save).not.toHaveBeenCalled();
+        expect(stored?.name).toBe('John Doe');
+        expect(stored?.email).toBe('johndoe@exemple.com');
+    });
+
+    it('shold not be able to change the email with wrong old password', async () => {
+        const user = await fakeUserRepository.create({
+            name: 'John Doe',
+            email: 'johndoe@exemple.com',
+            password: '123456',
+        });
+        const save = jest.spyOn(fakeUserRepository, 'save');
+
+        await expect(
+            updateProfile.execute({
+                userId: user.id,
+                name: 'Changed',
+                email: 'johntre@exemple.com',
+                oldPassword: 'wrong-old-password',
+            }),
+        ).rejects.toMatchObject({ message: 'Old password does not match' });
+
+        const stored = await fakeUserRepository.findById(user.id);
+        expect(save).not.toHaveBeenCalled();
+        expect(stored?.name).toBe('John Doe');
+        expect(stored?.email).toBe('johndoe@exemple.com');
+        expect(stored?.password).toBe('123456');
+    });
+
+    it('shold be able to change the email with right old password and keep the password', async () => {
+        const user = await fakeUserRepository.create({
+            name: 'John Doe',
+            email: 'johndoe@exemple.com',
+            password: '123456',
+        });
+
+        const updatedUser = await updateProfile.execute({
+            userId: user.id,
+            name: 'John Doe',
+            email: 'johntre@exemple.com',
+            oldPassword: '123456',
+        });
+
+        expect(updatedUser.email).toBe('johntre@exemple.com');
+        expect(updatedUser.password).toBe('123456');
+    });
+
+    it('shold be able to change email and password together', async () => {
+        const user = await fakeUserRepository.create({
+            name: 'John Doe',
+            email: 'johndoe@exemple.com',
+            password: '123456',
+        });
+
+        const updatedUser = await updateProfile.execute({
+            userId: user.id,
+            name: 'John Doe',
+            email: 'johntre@exemple.com',
+            oldPassword: '123456',
+            password: '123123',
+        });
+
+        expect(updatedUser.email).toBe('johntre@exemple.com');
+        expect(updatedUser.password).toBe('123123');
+    });
+
+    it('shold not be able to change to another user email', async () => {
+        await fakeUserRepository.create({
+            name: 'John Doe',
+            email: 'johndoe@exemple.com',
+            password: '123456',
+        });
+
+        const user = await fakeUserRepository.create({
+            name: 'Test',
+            email: 'test@exemple.com',
+            password: '123456',
+        });
+        const save = jest.spyOn(fakeUserRepository, 'save');
+
+        await expect(
+            updateProfile.execute({
+                userId: user.id,
+                name: 'John Doe',
+                email: 'johndoe@exemple.com',
+                oldPassword: '123456',
+            }),
+        ).rejects.toMatchObject({ message: 'Email already in use' });
+
+        const stored = await fakeUserRepository.findById(user.id);
+        expect(save).not.toHaveBeenCalled();
+        expect(stored?.name).toBe('Test');
+        expect(stored?.email).toBe('test@exemple.com');
+    });
+
+    it('shold return the password error, not email in use, when old password is missing', async () => {
         await fakeUserRepository.create({
             name: 'John Doe',
             email: 'johndoe@exemple.com',
@@ -52,10 +203,87 @@ describe('UpdateProfile', () => {
         await expect(
             updateProfile.execute({
                 userId: user.id,
-                name: 'John Doe',
-                email: 'johndoe@exemple.com'
+                name: 'Test',
+                email: 'johndoe@exemple.com',
             }),
-        ).rejects.toBeInstanceOf(AppError);
+        ).rejects.toMatchObject({
+            message: 'You need to inform the old password to change the email',
+        });
+    });
+
+    it('shold return the password error, not email in use, when old password is wrong', async () => {
+        await fakeUserRepository.create({
+            name: 'John Doe',
+            email: 'johndoe@exemple.com',
+            password: '123456',
+        });
+
+        const user = await fakeUserRepository.create({
+            name: 'Test',
+            email: 'test@exemple.com',
+            password: '123456',
+        });
+
+        await expect(
+            updateProfile.execute({
+                userId: user.id,
+                name: 'Test',
+                email: 'johndoe@exemple.com',
+                oldPassword: 'wrong-old-password',
+            }),
+        ).rejects.toMatchObject({ message: 'Old password does not match' });
+    });
+
+    it('shold require the old password when only the email case changes', async () => {
+        const user = await fakeUserRepository.create({
+            name: 'John Doe',
+            email: 'johndoe@exemple.com',
+            password: '123456',
+        });
+        const save = jest.spyOn(fakeUserRepository, 'save');
+
+        await expect(
+            updateProfile.execute({
+                userId: user.id,
+                name: 'John Doe',
+                email: 'JohnDoe@exemple.com',
+            }),
+        ).rejects.toMatchObject({
+            message: 'You need to inform the old password to change the email',
+        });
+
+        expect(save).not.toHaveBeenCalled();
+        expect((await fakeUserRepository.findById(user.id))?.email).toBe('johndoe@exemple.com');
+    });
+
+    it('shold not change anything when the new email is in use, even if the password is right', async () => {
+        const user = await fakeUserRepository.create({
+            name: 'John Doe',
+            email: 'johndoe@exemple.com',
+            password: '123456',
+        });
+        await fakeUserRepository.create({
+            name: 'Other',
+            email: 'other@exemple.com',
+            password: 'abcdef',
+        });
+        const save = jest.spyOn(fakeUserRepository, 'save');
+
+        await expect(
+            updateProfile.execute({
+                userId: user.id,
+                name: 'Changed',
+                email: 'other@exemple.com',
+                oldPassword: '123456',
+                password: '654321',
+            }),
+        ).rejects.toMatchObject({ message: 'Email already in use' });
+
+        const stored = await fakeUserRepository.findById(user.id);
+        expect(save).not.toHaveBeenCalled();
+        expect(stored?.name).toBe('John Doe');
+        expect(stored?.email).toBe('johndoe@exemple.com');
+        expect(stored?.password).toBe('123456');
     });
 
     it('shold be able to update the password', async () => {
@@ -69,7 +297,7 @@ describe('UpdateProfile', () => {
         const updateUser = await updateProfile.execute({
             userId: user.id,
             name: 'John Doe',
-            email: 'johndoe@exemple.com',
+            email: 'test@exemple.com',
             oldPassword: '123456',
             password: '123123',
         });
@@ -77,49 +305,63 @@ describe('UpdateProfile', () => {
         expect(updateUser.password).toBe('123123');
     });
 
-    it('shold be able to update the password without old password', async () => {
+    it('shold not be able to update the password without old password', async () => {
 
         const user = await fakeUserRepository.create({
             name: 'Test',
             email: 'test@exemple.com',
             password: '123456',
         });
+        const save = jest.spyOn(fakeUserRepository, 'save');
 
         await expect(
             updateProfile.execute({
                 userId: user.id,
                 name: 'John Doe',
-                email: 'johndoe@exemple.com',
+                email: 'test@exemple.com',
                 password: '123123',
             }),
-        ).rejects.toBeInstanceOf(AppError);
+        ).rejects.toMatchObject({
+            message: 'You need to inform the old password to set a new password',
+        });
+
+        const stored = await fakeUserRepository.findById(user.id);
+        expect(save).not.toHaveBeenCalled();
+        expect(stored?.name).toBe('Test');
+        expect(stored?.password).toBe('123456');
     });
 
-    it('shold be able to update the password with wrong old password', async () => {
+    it('shold not be able to update the password with wrong old password', async () => {
 
         const user = await fakeUserRepository.create({
             name: 'Test',
             email: 'test@exemple.com',
             password: '123456',
         });
+        const save = jest.spyOn(fakeUserRepository, 'save');
 
         await expect(
             updateProfile.execute({
                 userId: user.id,
                 name: 'John Doe',
-                email: 'johndoe@exemple.com',
+                email: 'test@exemple.com',
                 oldPassword: 'wrong-old-password',
                 password: '123123',
             }),
-        ).rejects.toBeInstanceOf(AppError);
+        ).rejects.toMatchObject({ message: 'Old password does not match' });
+
+        const stored = await fakeUserRepository.findById(user.id);
+        expect(save).not.toHaveBeenCalled();
+        expect(stored?.name).toBe('Test');
+        expect(stored?.password).toBe('123456');
     });
 
-    it('shold be able show the update the profile from non-existing user', async () => {
+    it('shold not be able to update the profile from non-existing user', async () => {
         await expect(updateProfile.execute({
             userId: 'non-existing-user',
             name: 'Test',
             email: 'test@example.com',
-        })).rejects.toBeInstanceOf(AppError);
+        })).rejects.toMatchObject({ message: 'User not found' });
     });
 
 });
