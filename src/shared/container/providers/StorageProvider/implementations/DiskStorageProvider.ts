@@ -24,6 +24,12 @@ class DiskStorageProvider implements IStorageProvider {
 
         await fs.promises.unlink(filePath);
     }
+
+    public async discardTempFile(file: string): Promise<void> {
+        await fs.promises.rm(path.resolve(uploadConfig.tempFolder, file), {
+            force: true,
+        });
+    }
 }
 
 export default DiskStorageProvider;
