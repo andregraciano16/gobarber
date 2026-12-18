@@ -2,6 +2,7 @@ import { startOfHour,isBefore, getHours, format } from 'date-fns';
 import { injectable, inject } from 'tsyringe';
 
 import AppError from '../../../shared/error/AppError';
+import AppointmentAlreadyBookedError from '../errors/AppointmentAlreadyBookedError';
 import Appointment from '../infra/typeorm/entities/Appointment';
 import IAppointmentsRepository from '../repositories/IAppointmentsRepository';
 import INotificationRepository from '@modules/notifications/repositories/INotificationRepository';
@@ -53,7 +54,7 @@ class CreateAppointmentService {
         }
 
         if (findAppointmentInSameDate) {
-            throw new AppError('This appointment is already booked');
+            throw new AppointmentAlreadyBookedError();
         }
 
         const provider = await this.userRepository.findById(providerId);

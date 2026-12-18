@@ -1,5 +1,6 @@
 import IAppointmentRepository from '@modules/appointments/repositories/IAppointmentsRepository';
 import Appointment from '../../infra/typeorm/entities/Appointment';
+import AppointmentAlreadyBookedError from '@modules/appointments/errors/AppointmentAlreadyBookedError';
 import ICreateAppointmentDTO from '@modules/appointments/dtos/ICreateAppointmentDTO';
 import IFindAllInMonthFromProviderDTO from '../../dtos/IFindAllInMonthFromProviderDTO';
 import IFindAllInDayFromProviderDTO from '../../dtos/IFindAllInDayFromProviderDTO';
@@ -39,6 +40,15 @@ class AppointmentsRepository implements IAppointmentRepository {
     }
 
     public async create({ providerId, userId, date }: ICreateAppointmentDTO): Promise<Appointment> {
+        const alreadyBooked = this.appointments.some(
+            appointment => isEqual(appointment.date, date) &&
+            appointment.providerId === providerId,
+        );
+
+        if (alreadyBooked) {
+            throw new AppointmentAlreadyBookedError();
+        }
+
         const appointment = new Appointment();
 
         Object.assign(appointment, { id: randomUUID(), date, providerId, userId });

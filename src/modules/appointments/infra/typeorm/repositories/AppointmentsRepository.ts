@@ -1,10 +1,21 @@
-import { Repository, Raw } from 'typeorm';
+import { Repository, Raw, QueryFailedError } from 'typeorm';
 import AppDataSource from '@shared/infra/typeorm/data-source';
 import IAppointmentRepository from '@modules/appointments/repositories/IAppointmentsRepository';
-import Appointment from '../entities/Appointment';
+import AppointmentAlreadyBookedError from '@modules/appointments/errors/AppointmentAlreadyBookedError';
+import Appointment, { UNIQUE_PROVIDER_DATE } from '../entities/Appointment';
 import ICreateAppointmentDTO from '@modules/appointments/dtos/ICreateAppointmentDTO';
 import IFindAllInMonthFromProviderDTO from '../../../dtos/IFindAllInMonthFromProviderDTO';
 import IFindAllInDayFromProviderDTO from '../../../dtos/IFindAllInDayFromProviderDTO';
+
+const PG_UNIQUE_VIOLATION = '23505';
+
+function isAlreadyBookedViolation(err: unknown): boolean {
+    if (!(err instanceof QueryFailedError)) {
+        return false;
+    }
+    const { code, constraint } = err.driverError as { code?: string; constraint?: string };
+    return code === PG_UNIQUE_VIOLATION && constraint === UNIQUE_PROVIDER_DATE;
+}
 
 class AppointmentsRepository implements IAppointmentRepository {
     private ormRepository: Repository<Appointment>;
@@ -58,7 +69,15 @@ class AppointmentsRepository implements IAppointmentRepository {
 
     public async create({ providerId, userId, date }: ICreateAppointmentDTO): Promise<Appointment>{
         const appointment = this.ormRepository.create({ providerId, userId, date });
-        await this.ormRepository.save(appointment);
+        try {
+            await this.ormRepository.save(appointment);
+        } catch (err) {
+            // Outra requisição gravou o mesmo horário depois da consulta prévia do serviço.
+            if (isAlreadyBookedViolation(err)) {
+                throw new AppointmentAlreadyBookedError();
+            }
+            throw err;
+        }
         return appointment;
     }
 }

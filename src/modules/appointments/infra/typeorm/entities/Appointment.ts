@@ -6,10 +6,14 @@ import {
     UpdateDateColumn,
     ManyToOne,
     JoinColumn,
+    Unique,
 } from 'typeorm';
 import User from '../../../../users/infra/typeorm/entities/User';
 
+export const UNIQUE_PROVIDER_DATE = 'UniqueAppointmentProviderDate';
+
 @Entity('appointments')
+@Unique(UNIQUE_PROVIDER_DATE, ['providerId', 'date'])
 class Appointment {
     @PrimaryGeneratedColumn('uuid')
     id: string;
