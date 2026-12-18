@@ -51,4 +51,64 @@ describe('CreateUser', () => {
 
     });
 
+    it('should store the email in lowercase', async () => {
+        const user = await createUser.execute({
+            name: 'John Doe',
+            email: 'JohnDoe@Exemple.com',
+            password: '123456',
+        });
+
+        expect(user.email).toBe('johndoe@exemple.com');
+    });
+
+    it('should not create a user whose email differs only by case', async () => {
+        await createUser.execute({
+            name: 'John Doe',
+            email: 'johndoe@exemple.com',
+            password: '123456',
+        });
+        const create = jest.spyOn(fakeUserRepository, 'create');
+
+        await expect(createUser.execute({
+            name: 'Other',
+            email: 'JohnDoe@Exemple.com',
+            password: '123456',
+        })).rejects.toMatchObject({ message: 'Email address already used. ', statusCode: 400 });
+        expect(create).not.toHaveBeenCalled();
+    });
+
+    it('should create only one user when two requests race for the same email', async () => {
+        const findByEmail = jest.spyOn(fakeUserRepository, 'findByEmail');
+        const invalidatePrefix = jest.spyOn(fakeCacheProvider, 'invalidatePrefix');
+
+        const results = await Promise.allSettled([
+            createUser.execute({ name: 'John', email: 'johndoe@exemple.com', password: '123456' }),
+            createUser.execute({ name: 'Other', email: 'JohnDoe@exemple.com', password: '123456' }),
+        ]);
+
+        // As duas passaram pela consulta prévia sem encontrar usuário.
+        expect(await findByEmail.mock.results[0].value).toBeUndefined();
+        expect(await findByEmail.mock.results[1].value).toBeUndefined();
+
+        const refused = results.filter(result => result.status === 'rejected');
+        expect(refused).toHaveLength(1);
+        expect(refused[0].reason).toBeInstanceOf(AppError);
+        expect(refused[0].reason).toMatchObject({
+            message: 'Email address already used. ',
+            statusCode: 400,
+        });
+        expect(invalidatePrefix).toHaveBeenCalledTimes(1);
+    });
+
+    it('should not hide other failures when creating the user', async () => {
+        const failure = new Error('connection lost');
+        jest.spyOn(fakeUserRepository, 'create').mockRejectedValueOnce(failure);
+
+        await expect(createUser.execute({
+            name: 'John Doe',
+            email: 'johndoe@exemple.com',
+            password: '123456',
+        })).rejects.toBe(failure);
+    });
+
 })

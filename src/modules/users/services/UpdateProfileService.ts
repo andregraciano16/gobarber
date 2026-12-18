@@ -2,6 +2,8 @@ import { injectable, inject } from 'tsyringe';
 
 import User from '../infra/typeorm/entities/User';
 import AppError from '../../../shared/error/AppError';
+import EmailAlreadyInUseError from '../errors/EmailAlreadyInUseError';
+import normalizeEmail from '../utils/normalizeEmail';
 import IUserRepository from '../repositories/IUserRepository';
 import IHashProvider from '../providers/HashProvider/models/IHashProvider';
 
@@ -30,7 +32,7 @@ class UpdateProfileService {
             throw new AppError('User not found')
         }
 
-        const emailChanged = email !== user.email;
+        const emailChanged = normalizeEmail(email) !== normalizeEmail(user.email);
 
         if (password && !oldPassword) {
             throw new AppError('You need to inform the old password to set a new password');
@@ -55,7 +57,7 @@ class UpdateProfileService {
             const userWithUpdateEmail = await this.userRepository.findByEmail(email);
 
             if (userWithUpdateEmail && userWithUpdateEmail.id !== user.id) {
-                throw new AppError('Email already in use');
+                throw new EmailAlreadyInUseError();
             }
         }
 

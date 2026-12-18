@@ -39,6 +39,21 @@ describe('SendForgotPasswordEmail', () => {
 
     });
 
+    it('should recover the password regardless of the email case', async () => {
+        const sendMail = jest.spyOn(fakeMailProvider, 'sendMail');
+        await fakeUserRepository.create({
+            name: 'John Doe',
+            email: 'johndoe@exemple.com',
+            password: '123456',
+        });
+
+        await sendForgotPasswordEmail.execute({ email: 'JohnDoe@Exemple.com' });
+
+        expect(sendMail).toHaveBeenCalledWith(
+            expect.objectContaining({ to: { name: 'John Doe', email: 'johndoe@exemple.com' } }),
+        );
+    });
+
     it('should not send email nor throw for a non existing user', async () => {
         const sendMail = jest.spyOn(fakeMailProvider, 'sendMail');
 
