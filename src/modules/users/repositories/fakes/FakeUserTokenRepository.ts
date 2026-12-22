@@ -30,6 +30,12 @@ class FakeUserTokenRepository implements IUserTokenRepository {
         this.userTokens = this.userTokens.filter(userToken => userToken.userId !== userId);
     }
 
+    public async consume({ id, userId }: UserToken): Promise<boolean> {
+        const existed = this.userTokens.some(userToken => userToken.id === id);
+        await this.deleteAllByUserId(userId);
+        return existed;
+    }
+
     public async delete(id: string): Promise<void> {
         this.userTokens = this.userTokens.filter(userToken => userToken.id !== id);
     }

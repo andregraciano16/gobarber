@@ -50,9 +50,15 @@ class ResetPasswordService {
             throw new AppError('Token expired');
         }
 
-        user.password = await this.hashProvider.generateHash(password);
-        await this.userRepository.save(user);
-        await this.userTokenRepository.deleteAllByUserId(user.id);
+        const newPasswordHash = await this.hashProvider.generateHash(password);
+
+        // O link vale uma vez só, e deixa de valer se a senha mudou desde que ele foi conferido.
+        const passwordChanged = await this.userTokenRepository.consume(userToken)
+            && await this.userRepository.update(user.id, { password: newPasswordHash }, user.password);
+
+        if (!passwordChanged) {
+            throw new AppError('User token does not exists');
+        }
 
         // Quem provou ser dono do e-mail volta a entrar na hora, de qualquer IP: o limite por e-mail
         // e IP já foi solto pela troca da senha (veja loginByEmailAndIp). O limite por IP continua.

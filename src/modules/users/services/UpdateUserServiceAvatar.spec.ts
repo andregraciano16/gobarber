@@ -53,12 +53,13 @@ describe('UpdateUserAvatar', () => {
             password: '123456',
         });
 
-        await updateUser.execute({
+        const updatedUser = await updateUser.execute({
             userId: user.id,
             avatarFilename: 'avatar.jpg',
         });
 
-        expect(user.avatar).toBe('avatar.jpg');
+        expect(updatedUser).toMatchObject({ id: user.id, name: 'John Doe', avatar: 'avatar.jpg' });
+        expect((await fakeUserRepository.findById(user.id))?.avatar).toBe('avatar.jpg');
 
     });
 
@@ -94,7 +95,7 @@ describe('UpdateUserAvatar', () => {
         });
 
         expect(deleteFile).toHaveBeenCalledWith('avatar.jpg');
-        expect(user.avatar).toBe('avatar1.jpg');
+        expect((await fakeUserRepository.findById(user.id))?.avatar).toBe('avatar1.jpg');
 
     });
 
@@ -146,7 +147,40 @@ describe('UpdateUserAvatar', () => {
         expect(discardTempFile).toHaveBeenCalledWith('bad.jpg');
         expect(deleteFile).not.toHaveBeenCalled();
         expect(saveFile).not.toHaveBeenCalled();
-        expect(user.avatar).toBe('avatar.jpg');
+        expect((await fakeUserRepository.findById(user.id))?.avatar).toBe('avatar.jpg');
+    });
+
+    it('should keep the password, name and email changed during the upload', async () => {
+        const user = await fakeUserRepository.create({
+            name: 'John Doe',
+            email: 'johndoe@exemple.com',
+            password: '123456',
+        });
+        const changes = { name: 'John Trê', email: 'johntre@exemple.com', password: '654321' };
+        jest.spyOn(fakeImageProvider, 'sanitize').mockImplementationOnce(async () => {
+            await fakeUserRepository.update(user.id, changes);
+        });
+
+        const updatedUser = await updateUser.execute({ userId: user.id, avatarFilename: 'avatar.jpg' });
+
+        expect(updatedUser).toMatchObject({ ...changes, avatar: 'avatar.jpg' });
+        expect(await fakeUserRepository.findById(user.id)).toMatchObject({ ...changes, avatar: 'avatar.jpg' });
+    });
+
+    it('should delete the new file and not succeed when the user is deleted during the upload', async () => {
+        const user = await fakeUserRepository.create({
+            name: 'John Doe',
+            email: 'johndoe@exemple.com',
+            password: '123456',
+        });
+        const deleteFile = jest.spyOn(fakeStorageProvider, 'deleteFile');
+        jest.spyOn(fakeUserRepository, 'update').mockResolvedValueOnce(undefined);
+
+        await expect(
+            updateUser.execute({ userId: user.id, avatarFilename: 'avatar.jpg' }),
+        ).rejects.toMatchObject({ statusCode: 401 });
+
+        expect(deleteFile).toHaveBeenCalledWith('avatar.jpg');
     });
 
     it('should discard the temp file when the user does not exist', async () => {

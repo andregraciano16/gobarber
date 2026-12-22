@@ -16,7 +16,9 @@
 
 - O link enviado por e-mail para resetar senha, deve expirar em 2h;
 - Os links já enviados deixam de valer quando o usuário troca seu e-mail ou sua senha;
+- Cada link vale para uma única redefinição, mesmo com pedidos simultâneos;
 - O usuário precisa confirmar a nova senha ao resetar sua senha;
+- Redefinir a senha encerra na hora todas as sessões abertas do usuário, mesmo que a nova senha seja igual à anterior;
 
 # Atualização do perfil
 
@@ -32,6 +34,8 @@
 - Para alterar seu e-mail, o usuário deve informar sua senha atual.
 - Para atualizar sua senha, o usuário deve atualizar sua senha antiga.
 - Para atualizar sua senha, o usuário precisa confirmar a nova senha.
+- Trocar a senha encerra na hora todas as sessões abertas; quem trocou continua conectado com o `token` novo que vem na resposta do `PUT /profile` (o campo só aparece quando a senha muda). Trocar nome, e-mail ou foto não encerra sessões.
+- Se a senha mudar enquanto outra troca de senha ou de e-mail está em andamento, esta é recusada como senha atual incorreta.
 
 
 # Painel do prestador
@@ -134,6 +138,15 @@ Sempre ligado, independente de `RATE_LIMIT_ENABLED`. Os números ficam em `src/c
 - O teste que compara o script do Redis com a contagem em memória só roda com um Redis de testes: `TEST_REDIS_URL=redis://127.0.0.1:6399 yarn test attemptScript`.
 
 **Ao publicar atrás de um proxy ou balanceador**, defina `TRUST_PROXY_HOPS` com o número exato de proxies. Com `0`, todos os usuários aparecem com o IP do proxy e um bloqueia os outros. Com um número maior que o real, o cliente consegue falsificar o próprio IP. Pelo mesmo motivo, não deixe a porta da API acessível por fora do proxy.
+
+## Sessões
+
+O JWT vale por 1 dia e leva uma marca derivada da senha atual (nunca o hash dela). A cada requisição autenticada a API busca o usuário e compara a marca: se a senha mudou, responde 401 `Invalid JWT token`. Com o banco fora do ar a resposta é 500, e não 401, para os clientes não saírem da conta.
+
+**Ao publicar esta versão:**
+
+1. Publique o web e o app antes da API: as versões antigas não guardam o `token` novo e sairiam da conta ao trocar a senha.
+2. Ao subir a API, os tokens já emitidos deixam de valer e todos precisam entrar de novo, uma única vez.
 
 ## Notificações (migração do Mongo)
 

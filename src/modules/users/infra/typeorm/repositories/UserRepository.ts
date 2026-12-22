@@ -5,6 +5,7 @@ import EmailAlreadyInUseError from '@modules/users/errors/EmailAlreadyInUseError
 import normalizeEmail from '@modules/users/utils/normalizeEmail';
 import User from '../entities/User';
 import ICreateUserDTO from '@modules/users/dtos/ICreateUserDTO';
+import IUpdateUserDTO from '@modules/users/dtos/IUpdateUserDTO';
 import IFindAllProvidersDTO from '@modules/users/dtos/IFindAllProvidersDTO';
 
 const PG_UNIQUE_VIOLATION = '23505';
@@ -42,11 +43,18 @@ class UsersRepository implements IUserRepository {
     }
 
     public async create(userData: ICreateUserDTO): Promise<User>{
-        return this.persist(this.ormRepository.create(userData));
+        const user = this.ormRepository.create({ ...userData, email: normalizeEmail(userData.email) });
+        return this.translateEmailInUse(this.ormRepository.save(user));
     }
 
-    public async save(user: User): Promise<User> {
-        return this.persist(user);
+    public async update(id: string, changes: IUpdateUserDTO, currentPassword?: string): Promise<User | undefined> {
+        const { affected } = await this.translateEmailInUse(
+            this.ormRepository.update(
+                currentPassword === undefined ? { id } : { id, password: currentPassword },
+                changes.email === undefined ? changes : { ...changes, email: normalizeEmail(changes.email) },
+            ),
+        );
+        return affected ? this.findById(id) : undefined;
     }
 
     public async findAllProviders({ exceptUserId }: IFindAllProvidersDTO): Promise<User[]> {
@@ -63,10 +71,9 @@ class UsersRepository implements IUserRepository {
         return users;
     }
 
-    private async persist(user: User): Promise<User> {
-        user.email = normalizeEmail(user.email);
+    private async translateEmailInUse<T>(write: Promise<T>): Promise<T> {
         try {
-            return await this.ormRepository.save(user);
+            return await write;
         } catch (err) {
             // Outra requisição gravou o mesmo e-mail depois da consulta prévia do serviço.
             if (isEmailInUseViolation(err)) {
