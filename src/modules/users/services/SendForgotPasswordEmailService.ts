@@ -4,9 +4,13 @@ import path from 'path';
 import IUserRepository from '../repositories/IUserRepository';
 import IUserTokenRepository from '../repositories/IUserTokenRepository';
 import IMailProvider from '@shared/container/providers/MailProvider/models/IMailProvider';
+import IAttemptLimiterProvider from '@shared/container/providers/AttemptLimiterProvider/models/IAttemptLimiterProvider';
+import TooManyAttemptsError from '@shared/error/TooManyAttemptsError';
+import { forgotByEmail, forgotByIp } from '../utils/attempts';
 
 interface IRequest {
     email: string;
+    ip: string | undefined;
 }
 
 @injectable()
@@ -21,9 +25,24 @@ class SendForgotPasswordEmailService {
 
         @inject('UserTokenRepository')
         private userTokenRepository: IUserTokenRepository,
+
+        @inject('AttemptLimiterProvider')
+        private attemptLimiter: IAttemptLimiterProvider,
     ) { }
 
-    public async execute({ email }: IRequest): Promise<void> {
+    public async execute({ email, ip }: IRequest): Promise<void> {
+        await this.attemptLimiter.hit(forgotByIp(ip));
+
+        try {
+            await this.attemptLimiter.hit(forgotByEmail(email));
+        } catch (err) {
+            if (err instanceof TooManyAttemptsError) {
+                // Responde como sucesso: não envia mais e-mails nem revela que o limite foi atingido
+                return;
+            }
+            throw err;
+        }
+
         const user = await this.userRepository.findByEmail(email);
 
         if (!user) {

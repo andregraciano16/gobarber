@@ -14,6 +14,7 @@ export default class SessionsController {
         const { user, token } = await authenticateUser.execute({
             email,
             password,
+            ip: request.ip,
         });
 
         return response.json({ user: instanceToInstance(user), token });

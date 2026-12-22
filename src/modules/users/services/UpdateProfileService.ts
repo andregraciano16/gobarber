@@ -4,9 +4,11 @@ import User from '../infra/typeorm/entities/User';
 import AppError from '../../../shared/error/AppError';
 import EmailAlreadyInUseError from '../errors/EmailAlreadyInUseError';
 import normalizeEmail from '../utils/normalizeEmail';
+import { oldPasswordByUser, passwordByIp } from '../utils/attempts';
 import IUserRepository from '../repositories/IUserRepository';
 import IUserTokenRepository from '../repositories/IUserTokenRepository';
 import IHashProvider from '../providers/HashProvider/models/IHashProvider';
+import IAttemptLimiterProvider from '@shared/container/providers/AttemptLimiterProvider/models/IAttemptLimiterProvider';
 import ICacheProvider from '@shared/container/providers/CacheProvider/models/ICacheProvider';
 
 interface IRequest {
@@ -15,6 +17,7 @@ interface IRequest {
     email: string;
     oldPassword?: string;
     password?: string;
+    ip: string | undefined;
 }
 
 @injectable()
@@ -29,9 +32,11 @@ class UpdateProfileService {
         private userTokenRepository: IUserTokenRepository,
         @inject('CacheProvider')
         private cacheProvider: ICacheProvider,
+        @inject('AttemptLimiterProvider')
+        private attemptLimiter: IAttemptLimiterProvider,
     ) { }
 
-    public async execute({ userId, name, email, password, oldPassword }: IRequest): Promise<User> {
+    public async execute({ userId, name, email, password, oldPassword, ip }: IRequest): Promise<User> {
         const user = await this.userRepository.findById(userId);
 
         if (!user) {
@@ -49,14 +54,7 @@ class UpdateProfileService {
         }
 
         if ((emailChanged || password) && oldPassword) {
-            const checkOldPassword = await this.hashProvider.compareHash(
-                oldPassword,
-                user.password
-            );
-
-            if (!checkOldPassword) {
-                throw new AppError('Old password does not match');
-            }
+            await this.checkOldPassword(user, oldPassword, ip);
         }
 
         if (emailChanged) {
@@ -95,6 +93,31 @@ class UpdateProfileService {
         }
 
         return updatedUser;
+    }
+
+    private async checkOldPassword(user: User, oldPassword: string, ip: string | undefined): Promise<void> {
+        const byUser = oldPasswordByUser(user.id);
+        const byIp = passwordByIp(ip);
+
+        // Reserva antes do hash, para tentativas simultâneas não passarem do limite.
+        await this.attemptLimiter.reserve([byUser, byIp]);
+
+        let passwordMatched: boolean;
+
+        try {
+            passwordMatched = await this.hashProvider.compareHash(oldPassword, user.password);
+        } catch (err) {
+            await this.attemptLimiter.release([byUser, byIp]);
+            throw err;
+        }
+
+        if (!passwordMatched) {
+            await this.attemptLimiter.fail([byUser, byIp]);
+            throw new AppError('Old password does not match');
+        }
+
+        await this.attemptLimiter.clear([byUser]);
+        await this.attemptLimiter.release([byIp]);
     }
 }
 

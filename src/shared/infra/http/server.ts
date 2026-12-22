@@ -13,10 +13,16 @@ import {errors} from 'celebrate';
 
 import routes from './routes';
 import uploadConfig from '../../../config/upload';
+import proxyConfig from '../../../config/proxy';
 import AppError from '../../error/AppError';
 import createRateLimiter from './middlewares/rateLimiter';
+import createIgnoredProxyWarning from './middlewares/warnIgnoredProxy';
 
 const app = express();
+app.set('trust proxy', proxyConfig.trustProxyHops);
+if (proxyConfig.trustProxyHops === 0) {
+    app.use(createIgnoredProxyWarning());
+}
 app.use(cors());
 app.use(express.json());
 app.use(
@@ -39,9 +45,14 @@ app.use(
     // eslint-disable-next-line @typescript-eslint/no-unused-vars -- Express só reconhece error handler com 4 parâmetros
     (err: Error, request: Request, response: Response, next: NextFunction) => {
         if (err instanceof AppError) {
+            if (err.retryAfter !== undefined) {
+                response.setHeader('Retry-After', err.retryAfter);
+            }
             return response.status(err.statusCode).json({
                 status: 'error',
                 message: err.message,
+                // Ausente do JSON quando indefinido.
+                retryAfter: err.retryAfter,
             });
         }
         if (err instanceof MulterError) {

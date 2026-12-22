@@ -2,13 +2,17 @@ import FakeUserRepository from '../repositories/fakes/FakeUsersRepository';
 import FakeUserTokenRepository from '../repositories/fakes/FakeUserTokenRepository';
 import FakeMailProvider from '@shared/container/providers/MailProvider/fakes/FakeMailProvider';
 
+import FakeAttemptLimiterProvider from '@shared/container/providers/AttemptLimiterProvider/fakes/FakeAttemptLimiterProvider';
 import SendForgotPasswordEmailService from './SendForgotPasswordEmailService';
+
+const ip = '203.0.113.1';
 
 describe('SendForgotPasswordEmail', () => {
 
     let fakeUserRepository: FakeUserRepository;
     let fakeMailProvider: FakeMailProvider;
     let fakeUserTokenRepository: FakeUserTokenRepository;
+    let fakeAttemptLimiter: FakeAttemptLimiterProvider;
     let sendForgotPasswordEmail: SendForgotPasswordEmailService;
 
     beforeEach(() => {
@@ -16,10 +20,12 @@ describe('SendForgotPasswordEmail', () => {
         fakeUserRepository = new FakeUserRepository();
         fakeMailProvider = new FakeMailProvider();
         fakeUserTokenRepository = new FakeUserTokenRepository();
+        fakeAttemptLimiter = new FakeAttemptLimiterProvider();
         sendForgotPasswordEmail = new SendForgotPasswordEmailService(
             fakeUserRepository,
             fakeMailProvider,
             fakeUserTokenRepository,
+            fakeAttemptLimiter,
         );
 
     });
@@ -34,6 +40,7 @@ describe('SendForgotPasswordEmail', () => {
         });
         await sendForgotPasswordEmail.execute({
             email: 'Johndoe@exemple.com',
+            ip,
         });
         expect(sendMail).toHaveBeenCalled();
 
@@ -47,7 +54,7 @@ describe('SendForgotPasswordEmail', () => {
             password: '123456',
         });
 
-        await sendForgotPasswordEmail.execute({ email: 'JohnDoe@Exemple.com' });
+        await sendForgotPasswordEmail.execute({ email: 'JohnDoe@Exemple.com', ip });
 
         expect(sendMail).toHaveBeenCalledWith(
             expect.objectContaining({ to: { name: 'John Doe', email: 'johndoe@exemple.com' } }),
@@ -59,6 +66,7 @@ describe('SendForgotPasswordEmail', () => {
 
         await expect(sendForgotPasswordEmail.execute({
             email: 'Johndoe@exemple.com',
+            ip,
         })).resolves.toBeUndefined();
 
         expect(sendMail).not.toHaveBeenCalled();
@@ -74,6 +82,7 @@ describe('SendForgotPasswordEmail', () => {
         });
         await sendForgotPasswordEmail.execute({
             email: 'Johndoe@exemple.com',
+            ip,
         });
         expect(generateToken).toHaveBeenCalledWith(user.id);
     });
@@ -92,16 +101,77 @@ describe('SendForgotPasswordEmail', () => {
 
         await expect(sendForgotPasswordEmail.execute({
             email: 'Johndoe@exemple.com',
+            ip,
         })).resolves.toBeUndefined();
         resolveSend();
 
         jest.spyOn(fakeMailProvider, 'sendMail').mockRejectedValueOnce(new Error('smtp down'));
         await expect(sendForgotPasswordEmail.execute({
             email: 'Johndoe@exemple.com',
+            ip,
         })).resolves.toBeUndefined();
         await new Promise(resolve => setImmediate(resolve));
 
         expect(consoleError).toHaveBeenCalled();
         consoleError.mockRestore();
+    });
+
+    describe('attempt limits', () => {
+        const email = 'johndoe@exemple.com';
+        const forgot = (account: string, from: string) => sendForgotPasswordEmail.execute({ email: account, ip: from });
+
+        beforeEach(async () => {
+            jest.useFakeTimers({ now: new Date('2020-05-10T12:00:00Z'), doNotFake: ['nextTick', 'setImmediate'] });
+            await fakeUserRepository.create({ name: 'John Doe', email, password: '123456' });
+        });
+
+        afterEach(() => {
+            jest.useRealTimers();
+        });
+
+        it('should silently stop sending after 3 requests for the same email in 1 hour', async () => {
+            const sendMail = jest.spyOn(fakeMailProvider, 'sendMail');
+            const generate = jest.spyOn(fakeUserTokenRepository, 'generate');
+
+            await Promise.all([1, 2, 3, 4, 5].map(index =>
+                forgot(index % 2 ? email : 'JohnDoe@Exemple.com', `203.0.113.${index}`),
+            ));
+            expect(sendMail).toHaveBeenCalledTimes(3);
+            expect(generate).toHaveBeenCalledTimes(3);
+
+            // Pedidos acima do limite não prolongam a espera.
+            jest.setSystemTime(Date.now() + 59 * 60 * 1000);
+            await forgot(email, ip);
+            expect(sendMail).toHaveBeenCalledTimes(3);
+            jest.setSystemTime(Date.now() + 60 * 1000);
+            await forgot(email, ip);
+            expect(sendMail).toHaveBeenCalledTimes(4);
+        });
+
+        it('should answer the same after 3 requests when the email does not exist', async () => {
+            for (let index = 0; index < 5; index += 1) {
+                await expect(forgot('unknown@exemple.com', ip)).resolves.toBeUndefined();
+            }
+        });
+
+        it('should refuse the IP after 10 requests until the end of the window', async () => {
+            const sendMail = jest.spyOn(fakeMailProvider, 'sendMail');
+            for (let index = 0; index < 10; index += 1) {
+                await forgot(`user${index}@exemple.com`, ip);
+            }
+
+            jest.setSystemTime(Date.now() + 20 * 60 * 1000);
+            const refused = { message: 'Too many attempts', statusCode: 429, retryAfter: 40 * 60 };
+            for (let index = 0; index < 4; index += 1) {
+                await expect(forgot(email, ip)).rejects.toMatchObject(refused);
+            }
+
+            // Os pedidos barrados pelo IP não contaram para o e-mail.
+            await forgot(email, '203.0.113.2');
+            expect(sendMail).toHaveBeenCalledTimes(1);
+
+            jest.setSystemTime(Date.now() + 40 * 60 * 1000);
+            await expect(forgot(email, ip)).resolves.toBeUndefined();
+        });
     });
 })
