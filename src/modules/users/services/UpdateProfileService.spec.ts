@@ -1,10 +1,12 @@
 import AppError from '@shared/error/AppError';
 import FakeHashProvider from '../providers/HashProvider/fakes/FakeHashProvider';
 import FakeUserRepository from '../repositories/fakes/FakeUsersRepository';
+import FakeUserTokenRepository from '../repositories/fakes/FakeUserTokenRepository';
 import UpdateProfileService from './UpdateProfileService';
 
 let fakeUserRepository: FakeUserRepository;
 let fakeHashProvider: FakeHashProvider;
+let fakeUserTokenRepository: FakeUserTokenRepository;
 let updateProfile: UpdateProfileService;
 
 describe('UpdateProfile', () => {
@@ -12,11 +14,84 @@ describe('UpdateProfile', () => {
     beforeEach(() => {
         fakeUserRepository = new FakeUserRepository();
         fakeHashProvider = new FakeHashProvider();
+        fakeUserTokenRepository = new FakeUserTokenRepository();
 
         updateProfile = new UpdateProfileService(
             fakeUserRepository,
             fakeHashProvider,
+            fakeUserTokenRepository,
         );
+    });
+
+    describe('password reset links', () => {
+        const createUser = (email: string) => fakeUserRepository.create({
+            name: 'John Doe',
+            email,
+            password: '123456',
+        });
+
+        it.each([
+            ['email', { email: 'johntre@exemple.com' }],
+            ['password', { email: 'johndoe@exemple.com', password: '123123' }],
+        ])('shold cancel all links of the user, and only theirs, when the %s changes', async (_, changes) => {
+            const user = await createUser('johndoe@exemple.com');
+            const other = await createUser('other@exemple.com');
+            const first = await fakeUserTokenRepository.generate(user.id);
+            const second = await fakeUserTokenRepository.generate(user.id);
+            const fromOther = await fakeUserTokenRepository.generate(other.id);
+
+            await updateProfile.execute({
+                userId: user.id,
+                name: 'John Doe',
+                oldPassword: '123456',
+                ...changes,
+            });
+
+            expect(await fakeUserTokenRepository.findByToken(first.token)).toBeUndefined();
+            expect(await fakeUserTokenRepository.findByToken(second.token)).toBeUndefined();
+            expect(await fakeUserTokenRepository.findByToken(fromOther.token)).toBeDefined();
+        });
+
+        it.each([
+            ['only the name changes', { email: 'johndoe@exemple.com' }],
+            ['only the email case changes', { email: 'JohnDoe@Exemple.com' }],
+        ])('shold keep the links when %s', async (_, changes) => {
+            const user = await createUser('johndoe@exemple.com');
+            const { token } = await fakeUserTokenRepository.generate(user.id);
+
+            await updateProfile.execute({ userId: user.id, name: 'John Trê', ...changes });
+
+            expect(await fakeUserTokenRepository.findByToken(token)).toBeDefined();
+        });
+
+        it('shold keep the links when the change is not saved', async () => {
+            const user = await createUser('johndoe@exemple.com');
+            const { token } = await fakeUserTokenRepository.generate(user.id);
+            jest.spyOn(fakeUserRepository, 'save').mockRejectedValueOnce(new Error('database error'));
+
+            await expect(updateProfile.execute({
+                userId: user.id,
+                name: 'John Doe',
+                email: 'johntre@exemple.com',
+                oldPassword: '123456',
+            })).rejects.toThrow('database error');
+
+            expect(await fakeUserTokenRepository.findByToken(token)).toBeDefined();
+        });
+
+        it('shold keep the links when the change is refused', async () => {
+            const user = await createUser('johndoe@exemple.com');
+            const { token } = await fakeUserTokenRepository.generate(user.id);
+
+            await expect(updateProfile.execute({
+                userId: user.id,
+                name: 'John Doe',
+                email: 'johntre@exemple.com',
+                oldPassword: 'wrong-old-password',
+            })).rejects.toBeInstanceOf(AppError);
+
+            expect(await fakeUserTokenRepository.findByToken(token)).toBeDefined();
+        });
     });
 
     it('shold be able update the profile', async () => {
