@@ -41,7 +41,51 @@ describe('ListProvider', () => {
             userId: loggedUser.id,
         });
 
-        expect(providers).toEqual([user1, user2]);
+        expect(providers).toEqual([
+            { id: user1.id, name: 'John Doe', avatar_url: null },
+            { id: user2.id, name: 'John Trê', avatar_url: null },
+        ]);
 
+    });
+
+    it('should return only public data, from the database and from the cache', async () => {
+        const provider = await fakeUsersRepository.create({
+            name: 'John Doe',
+            email: 'johndoe@exemple.com',
+            password: '123456',
+        });
+        provider.avatar = 'avatar.png';
+
+        const findAllProviders = jest.spyOn(fakeUsersRepository, 'findAllProviders');
+        const expected = [{ id: provider.id, name: 'John Doe', avatar_url: provider.avatarUrl }];
+
+        expect(await listProvider.execute({ userId: 'logged-user' })).toEqual(expected);
+        expect(await listProvider.execute({ userId: 'logged-user' })).toEqual(expected);
+        expect(findAllProviders).toHaveBeenCalledTimes(1);
+    });
+
+    it('should ignore lists cached before the emails were hidden', async () => {
+        await fakeCacheProvider.save('providers-list:logged-user', [
+            { id: 'provider', name: 'John Doe', email: 'johndoe@exemple.com', avatar_url: null },
+        ]);
+
+        const providers = await listProvider.execute({ userId: 'logged-user' });
+
+        expect(JSON.stringify(providers)).not.toContain('johndoe@exemple.com');
+    });
+
+    it('should list again after the providers cache is invalidated', async () => {
+        expect(await listProvider.execute({ userId: 'logged-user' })).toEqual([]);
+
+        const provider = await fakeUsersRepository.create({
+            name: 'John Doe',
+            email: 'johndoe@exemple.com',
+            password: '123456',
+        });
+        await fakeCacheProvider.invalidatePrefix('providers-list');
+
+        expect(await listProvider.execute({ userId: 'logged-user' })).toEqual([
+            { id: provider.id, name: 'John Doe', avatar_url: null },
+        ]);
     });
 })

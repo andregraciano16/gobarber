@@ -72,6 +72,7 @@
 - O usuário não pode agendar em um horário já ocupado.
 - O usuário não pode agendar em um horário que já passou.
 - O usuário não pode agendar serviço consigo mesmo.
+- A listagem de prestadores mostra apenas nome e foto, sem e-mail nem outros dados pessoais.
 
 # Como rodar (desenvolvimento)
 
