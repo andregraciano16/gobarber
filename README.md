@@ -15,6 +15,7 @@
 **RN**
 
 - O link enviado por e-mail para resetar senha, deve expirar em 2h;
+- Os links já enviados deixam de valer quando o usuário troca seu e-mail ou sua senha;
 - O usuário precisa confirmar a nova senha ao resetar sua senha;
 
 # Atualização do perfil

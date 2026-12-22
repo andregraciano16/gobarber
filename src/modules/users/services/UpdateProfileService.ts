@@ -5,6 +5,7 @@ import AppError from '../../../shared/error/AppError';
 import EmailAlreadyInUseError from '../errors/EmailAlreadyInUseError';
 import normalizeEmail from '../utils/normalizeEmail';
 import IUserRepository from '../repositories/IUserRepository';
+import IUserTokenRepository from '../repositories/IUserTokenRepository';
 import IHashProvider from '../providers/HashProvider/models/IHashProvider';
 
 interface IRequest {
@@ -22,7 +23,9 @@ class UpdateProfileService {
         @inject('UserRepository')
         private userRepository: IUserRepository,
         @inject('HashProvider')
-        private hashProvider: IHashProvider
+        private hashProvider: IHashProvider,
+        @inject('UserTokenRepository')
+        private userTokenRepository: IUserTokenRepository,
     ) { }
 
     public async execute({ userId, name, email, password, oldPassword }: IRequest): Promise<User> {
@@ -72,7 +75,14 @@ class UpdateProfileService {
             user.password = newPasswordHash;
         }
 
-        return this.userRepository.save(user);
+        const updatedUser = await this.userRepository.save(user);
+
+        // Links de redefinição já enviados (inclusive para o e-mail antigo) deixam de valer.
+        if (emailChanged || newPasswordHash) {
+            await this.userTokenRepository.deleteAllByUserId(user.id);
+        }
+
+        return updatedUser;
     }
 }
 
