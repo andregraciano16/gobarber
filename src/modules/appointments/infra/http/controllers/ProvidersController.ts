@@ -2,7 +2,6 @@ import { Request, Response } from 'express';
 import { container } from 'tsyringe';
 
 import ListProviderService from '@modules/appointments/services/ListProviderService';
-import { instanceToInstance } from 'class-transformer';
 
 export default class ProvidersController {
     public async index(request: Request, response: Response): Promise<Response> {
@@ -13,6 +12,6 @@ export default class ProvidersController {
         const providers = await listPtoviders.execute({
             userId,
         });
-        return response.json(instanceToInstance(providers));
+        return response.json(providers);
     }
 }

@@ -1,9 +1,8 @@
 import { injectable, inject } from 'tsyringe';
 
-import User from '@modules/users/infra/typeorm/entities/User';
+import IProviderDTO from '../dtos/IProviderDTO';
 import IUserRepository from '@modules/users/repositories/IUserRepository';
 import ICacheProvider from '@shared/container/providers/CacheProvider/models/ICacheProvider';
-import { instanceToInstance } from 'class-transformer';
 
 interface IRequest {
     userId: string;
@@ -19,18 +18,27 @@ class ListProviderService {
         private cacheProvider: ICacheProvider,
     ) { }
 
-    public async execute({ userId }: IRequest): Promise<User[]> {
-        let users = await this.cacheProvider.recover<User[]>(
-            `providers-list:${userId}`,
-        );
-        if(!users) {
-            users = await this.userRepository.findAllProviders({
+    public async execute({ userId }: IRequest): Promise<IProviderDTO[]> {
+        // "public" separa das listas antigas do cache, que não expiram e contêm e-mails.
+        const cacheKey = `providers-list:public:${userId}`;
+
+        let providers = await this.cacheProvider.recover<IProviderDTO[]>(cacheKey);
+
+        if (!providers) {
+            const users = await this.userRepository.findAllProviders({
                 exceptUserId: userId,
             });
-            await this.cacheProvider.save(`providers-list:${userId}`, instanceToInstance(users));
+
+            providers = users.map(user => ({
+                id: user.id,
+                name: user.name,
+                avatar_url: user.avatarUrl,
+            }));
+
+            await this.cacheProvider.save(cacheKey, providers);
         }
 
-        return users;
+        return providers;
     }
 }
 
