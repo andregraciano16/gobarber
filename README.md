@@ -77,6 +77,7 @@
 - O usuário não pode agendar em um horário já ocupado.
 - O usuário não pode agendar em um horário que já passou.
 - O usuário não pode agendar serviço consigo mesmo.
+- Dias e horas seguem um fuso único, o do negócio (`APP_TIMEZONE`), qualquer que seja o fuso do servidor, do banco ou do aparelho do usuário. Só o dia marcado como "hoje" no calendário do web e do app ainda é o do aparelho.
 - A listagem de prestadores mostra apenas nome e foto, sem e-mail nem outros dados pessoais.
 
 # Como rodar (desenvolvimento)
@@ -111,11 +112,29 @@ Para usar outro banco (por exemplo, um banco descartável de testes), sobrescrev
 | --- | --- | --- |
 | `APP_SECRET` | Segredo do JWT (obrigatória) | - |
 | `APP_WEB_URL` / `APP_API_URL` | URLs do front e da API (links de e-mail e avatar) | - |
+| `APP_TIMEZONE` | Fuso horário do negócio: nome IANA, com a grafia exata (valor inválido impede a API de subir). Veja [Fuso horário](#fuso-horário) | `America/Sao_Paulo` |
 | `DB_HOST` / `DB_PORT` | Postgres | `127.0.0.1` / `5432` |
 | `DB_USER` / `DB_PASS` / `DB_NAME` | Credenciais e banco (obrigatórias; a API não sobe sem elas) | - |
 | `REDIS_HOST` / `REDIS_PORT` / `REDIS_PASS` | Redis (cache e rate limit) | - / `6379` / vazio |
 | `RATE_LIMIT_ENABLED` | `true` ativa o limitador global (5 requisições a cada 5 s por IP) | `false` |
 | `TRUST_PROXY_HOPS` | Quantos proxies confiáveis ficam na frente da API (inteiro de 0 a 99; valor inválido impede a API de subir) | `0` |
+
+## Fuso horário
+
+Dia, hora de abertura, disponibilidade, agenda e texto das notificações usam sempre `APP_TIMEZONE`. A API aplica esse fuso ao próprio processo e a cada conexão com o Postgres, inclusive nas migrations; o `TZ` do servidor, o fuso do banco e um `timezone` em `PGOPTIONS` não interferem.
+
+O nome precisa existir também no Postgres: prefira `Região/Cidade`, porque a imagem `postgres:16` não traz nomes antigos como `EST` ou `US/Pacific` (a API não sobe e registra `invalid value for parameter "TimeZone"`).
+
+- `GET /providers/:id/day-availability` devolve em `date` o instante exato de cada hora (ISO 8601 em UTC). Para agendar, envie esse valor em `POST /appointments`, sem montar a data no fuso do aparelho.
+- `GET /appointments/me` devolve em `time` a hora do agendamento ("HH:mm") no fuso do negócio.
+- As colunas `created_at` e `updated_at` não guardam o fuso: são gravadas e lidas no fuso do negócio. Se `APP_TIMEZONE` mudar depois, os registros antigos passam a ser lidos com a diferença entre os dois fusos (os agendamentos não: `appointments.date` guarda o instante).
+- Um PgBouncer na frente do banco precisa aceitar o parâmetro `options`.
+
+**Ao publicar esta versão:**
+
+1. Publique o web e o app antes da API, como na mudança de [Sessões](#sessões). Sem `date` e `time` na resposta, eles calculam a hora no fuso do aparelho, como antes.
+2. Registros antigos não são convertidos: um link de redefinição de senha pedido antes da publicação pode valer até cerca de 5h em vez de 2h.
+3. Se voltar a API para uma versão anterior, ou trocar `APP_TIMEZONE`, apague as chaves `provider-appointments:*` do Redis: a agenda em cache não expira e a antiga não teria os agendamentos novos.
 
 ## Limite de tentativas de senha
 

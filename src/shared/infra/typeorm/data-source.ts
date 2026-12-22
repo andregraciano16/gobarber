@@ -1,5 +1,6 @@
 import 'reflect-metadata';
 import 'dotenv/config';
+import timezoneConfig from '@config/timezone';
 import path from 'path';
 import { DataSource } from 'typeorm';
 
@@ -24,6 +25,11 @@ const AppDataSource = new DataSource({
     username: process.env.DB_USER,
     password: process.env.DB_PASS,
     database: process.env.DB_NAME,
+    extra: {
+        // Vai na abertura de cada conexão, inclusive nas refeitas depois de uma queda do banco.
+        // Fica depois do PGOPTIONS do ambiente, que o pg ignora quando recebe esta opção.
+        options: [process.env.PGOPTIONS, `-c timezone=${timezoneConfig.timezone}`].filter(Boolean).join(' '),
+    },
     synchronize: false,
     // Falha em vez de ignorar silenciosamente filtros undefined (ex.: where: { id: undefined }
     // retornaria o primeiro registro). null mantém o comportamento padrão (ignore).

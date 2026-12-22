@@ -13,6 +13,7 @@ interface IRequest {
 type IResponse = Array<{
     hour: number;
     available: boolean;
+    date: Date;
 }>
 
 @injectable()
@@ -48,6 +49,8 @@ class ListProviderDayAvailabilityService {
             return {
                 hour,
                 available: !appointmentsHour && isAfter(compareDate, currenceDate),
+                // Instante exato desta hora no fuso do negócio: é o que o cliente deve enviar ao agendar.
+                date: compareDate,
             };
         });
 

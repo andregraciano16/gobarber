@@ -40,8 +40,8 @@ describe('ListProviderAppointments', () => {
         });
 
         expect(appointments).toEqual([
-            { id: appointment1.id, date: appointment1.date, user: null },
-            { id: appointment2.id, date: appointment2.date, user: null },
+            { id: appointment1.id, date: appointment1.date, time: '08:00', user: null },
+            { id: appointment2.id, date: appointment2.date, time: '09:00', user: null },
         ]);
 
     });
@@ -67,7 +67,7 @@ describe('ListProviderAppointments', () => {
     it('should return only public data of the client, from the database and from the cache', async () => {
         const { id, date, user } = await createWithClient();
         const findAll = jest.spyOn(fakeAppointmentsRepository, 'findAllInDayFromProvider');
-        const expected = [{ id, date, user: { id: 'client', name: 'John Doe', avatar_url: user.avatarUrl } }];
+        const expected = [{ id, date, time: '08:00', user: { id: 'client', name: 'John Doe', avatar_url: user.avatarUrl } }];
 
         expect(await listProviderAppointmentsService.execute(day)).toEqual(expected);
         // O cache guarda JSON: a data volta como texto, igual à resposta HTTP.
@@ -81,6 +81,23 @@ describe('ListProviderAppointments', () => {
         ]);
 
         expect(await listProviderAppointmentsService.execute(day)).toEqual([]);
+    });
+
+    it('should ignore lists cached before the time was included', async () => {
+        const { id } = await createWithClient();
+        await fakeCacheProvider.save('provider-appointments:public:provider:2020-5-20', [{ id: 'old', user: null }]);
+
+        expect(await listProviderAppointmentsService.execute(day)).toMatchObject([{ id, time: '08:00' }]);
+    });
+
+    it('should return the time in the business time zone', async () => {
+        await fakeAppointmentsRepository.create({
+            providerId: 'provider',
+            userId: 'client',
+            date: new Date('2020-05-20T20:00:00.000Z'),
+        });
+
+        expect(await listProviderAppointmentsService.execute(day)).toMatchObject([{ time: '17:00' }]);
     });
 
     it('should show a new appointment even with the day already cached', async () => {
