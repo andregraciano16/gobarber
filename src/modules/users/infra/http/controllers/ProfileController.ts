@@ -28,7 +28,8 @@ export default class ProfileController {
             name,
             email,
             password,
-            oldPassword
+            oldPassword,
+            ip: request.ip,
         });
 
         return response.json(instanceToInstance(user));

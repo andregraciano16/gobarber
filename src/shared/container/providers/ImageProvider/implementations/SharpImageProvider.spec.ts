@@ -193,7 +193,8 @@ describe('SharpImageProvider', () => {
         await expect(provider.sanitize('huge.png')).rejects.toMatchObject({
             statusCode: 400,
         });
-    });
+    // Gera uma imagem de 64 MP: passa dos 5 s padrão quando a suíte inteira roda junto.
+    }, 30000);
 
     it('should strip XMP from PNG and WebP', async () => {
         const png = await twoColors().withXmp(xmp.toString()).png().toBuffer();

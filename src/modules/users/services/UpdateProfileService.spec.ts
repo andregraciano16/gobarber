@@ -1,15 +1,20 @@
 import AppError from '@shared/error/AppError';
 import providerAppointmentsCacheKey from '@modules/appointments/utils/providerAppointmentsCacheKey';
 import FakeCacheProvider from '@shared/container/providers/CacheProvider/fakes/FakeRedisCacheProvider';
+import FakeAttemptLimiterProvider from '@shared/container/providers/AttemptLimiterProvider/fakes/FakeAttemptLimiterProvider';
 import FakeHashProvider from '../providers/HashProvider/fakes/FakeHashProvider';
 import FakeUserRepository from '../repositories/fakes/FakeUsersRepository';
 import FakeUserTokenRepository from '../repositories/fakes/FakeUserTokenRepository';
 import UpdateProfileService from './UpdateProfileService';
+import AuthenticateUserService from './AuthenticateUserService';
+
+const ip = '203.0.113.1';
 
 let fakeUserRepository: FakeUserRepository;
 let fakeHashProvider: FakeHashProvider;
 let fakeUserTokenRepository: FakeUserTokenRepository;
 let fakeCacheProvider: FakeCacheProvider;
+let fakeAttemptLimiter: FakeAttemptLimiterProvider;
 let updateProfile: UpdateProfileService;
 
 describe('UpdateProfile', () => {
@@ -19,12 +24,14 @@ describe('UpdateProfile', () => {
         fakeHashProvider = new FakeHashProvider();
         fakeUserTokenRepository = new FakeUserTokenRepository();
         fakeCacheProvider = new FakeCacheProvider();
+        fakeAttemptLimiter = new FakeAttemptLimiterProvider();
 
         updateProfile = new UpdateProfileService(
             fakeUserRepository,
             fakeHashProvider,
             fakeUserTokenRepository,
             fakeCacheProvider,
+            fakeAttemptLimiter,
         );
     });
 
@@ -43,7 +50,7 @@ describe('UpdateProfile', () => {
         await fakeCacheProvider.save('providers-list:public:someone', []);
         await fakeCacheProvider.save(agendaKey, []);
 
-        await updateProfile.execute({ userId: user.id, email: user.email, ...changes });
+        await updateProfile.execute({ userId: user.id, ip, email: user.email, ...changes });
 
         expect(await fakeCacheProvider.recover('providers-list:public:someone')).toEqual(cached);
         expect(await fakeCacheProvider.recover(agendaKey)).toEqual(cached);
@@ -68,6 +75,7 @@ describe('UpdateProfile', () => {
 
             await updateProfile.execute({
                 userId: user.id,
+                ip,
                 name: 'John Doe',
                 oldPassword: '123456',
                 ...changes,
@@ -85,7 +93,7 @@ describe('UpdateProfile', () => {
             const user = await createUser('johndoe@exemple.com');
             const { token } = await fakeUserTokenRepository.generate(user.id);
 
-            await updateProfile.execute({ userId: user.id, name: 'John Trê', ...changes });
+            await updateProfile.execute({ userId: user.id, ip, name: 'John Trê', ...changes });
 
             expect(await fakeUserTokenRepository.findByToken(token)).toBeDefined();
         });
@@ -97,6 +105,7 @@ describe('UpdateProfile', () => {
 
             await expect(updateProfile.execute({
                 userId: user.id,
+                ip,
                 name: 'John Doe',
                 email: 'johntre@exemple.com',
                 oldPassword: '123456',
@@ -111,6 +120,7 @@ describe('UpdateProfile', () => {
 
             await expect(updateProfile.execute({
                 userId: user.id,
+                ip,
                 name: 'John Doe',
                 email: 'johntre@exemple.com',
                 oldPassword: 'wrong-old-password',
@@ -129,6 +139,7 @@ describe('UpdateProfile', () => {
 
         const updatedUser = await updateProfile.execute({
             userId: user.id,
+            ip,
             name: 'John Trê',
             email: 'johntre@exemple.com',
             oldPassword: '123456',
@@ -148,6 +159,7 @@ describe('UpdateProfile', () => {
 
         const updatedUser = await updateProfile.execute({
             userId: user.id,
+            ip,
             name: 'John Trê',
             email: 'johndoe@exemple.com',
         });
@@ -166,6 +178,7 @@ describe('UpdateProfile', () => {
 
         const updatedUser = await updateProfile.execute({
             userId: user.id,
+            ip,
             name: 'John Trê',
             email: 'johndoe@exemple.com',
             oldPassword: 'wrong-old-password',
@@ -185,6 +198,7 @@ describe('UpdateProfile', () => {
         await expect(
             updateProfile.execute({
                 userId: user.id,
+                ip,
                 name: 'Changed',
                 email: 'johntre@exemple.com',
             }),
@@ -210,6 +224,7 @@ describe('UpdateProfile', () => {
         await expect(
             updateProfile.execute({
                 userId: user.id,
+                ip,
                 name: 'Changed',
                 email: 'johntre@exemple.com',
                 oldPassword: 'wrong-old-password',
@@ -232,6 +247,7 @@ describe('UpdateProfile', () => {
 
         const updatedUser = await updateProfile.execute({
             userId: user.id,
+            ip,
             name: 'John Doe',
             email: 'johntre@exemple.com',
             oldPassword: '123456',
@@ -250,6 +266,7 @@ describe('UpdateProfile', () => {
 
         const updatedUser = await updateProfile.execute({
             userId: user.id,
+            ip,
             name: 'John Doe',
             email: 'johntre@exemple.com',
             oldPassword: '123456',
@@ -277,6 +294,7 @@ describe('UpdateProfile', () => {
         await expect(
             updateProfile.execute({
                 userId: user.id,
+                ip,
                 name: 'John Doe',
                 email: 'johndoe@exemple.com',
                 oldPassword: '123456',
@@ -305,6 +323,7 @@ describe('UpdateProfile', () => {
         await expect(
             updateProfile.execute({
                 userId: user.id,
+                ip,
                 name: 'Test',
                 email: 'johndoe@exemple.com',
             }),
@@ -329,6 +348,7 @@ describe('UpdateProfile', () => {
         await expect(
             updateProfile.execute({
                 userId: user.id,
+                ip,
                 name: 'Test',
                 email: 'johndoe@exemple.com',
                 oldPassword: 'wrong-old-password',
@@ -345,6 +365,7 @@ describe('UpdateProfile', () => {
 
         const updatedUser = await updateProfile.execute({
             userId: user.id,
+            ip,
             name: 'John Trê',
             email: 'JohnDoe@Exemple.com',
         });
@@ -363,6 +384,7 @@ describe('UpdateProfile', () => {
 
         const updatedUser = await updateProfile.execute({
             userId: user.id,
+            ip,
             name: 'John Doe',
             email: 'johndoe@exemple.com',
         });
@@ -379,6 +401,7 @@ describe('UpdateProfile', () => {
 
         const updatedUser = await updateProfile.execute({
             userId: user.id,
+            ip,
             name: 'John Doe',
             email: 'JohnTre@Exemple.com',
             oldPassword: '123456',
@@ -403,6 +426,7 @@ describe('UpdateProfile', () => {
         await expect(
             updateProfile.execute({
                 userId: user.id,
+                ip,
                 name: 'Changed',
                 email: 'JohnDoe@Exemple.com',
                 oldPassword: '123456',
@@ -430,6 +454,7 @@ describe('UpdateProfile', () => {
 
         const promise = updateProfile.execute({
             userId: user.id,
+            ip,
             name: 'Test',
             email: 'johndoe@exemple.com',
             oldPassword: '123456',
@@ -458,6 +483,7 @@ describe('UpdateProfile', () => {
         await expect(
             updateProfile.execute({
                 userId: user.id,
+                ip,
                 name: 'Changed',
                 email: 'other@exemple.com',
                 oldPassword: '123456',
@@ -482,6 +508,7 @@ describe('UpdateProfile', () => {
 
         const updateUser = await updateProfile.execute({
             userId: user.id,
+            ip,
             name: 'John Doe',
             email: 'test@exemple.com',
             oldPassword: '123456',
@@ -503,6 +530,7 @@ describe('UpdateProfile', () => {
         await expect(
             updateProfile.execute({
                 userId: user.id,
+                ip,
                 name: 'John Doe',
                 email: 'test@exemple.com',
                 password: '123123',
@@ -529,6 +557,7 @@ describe('UpdateProfile', () => {
         await expect(
             updateProfile.execute({
                 userId: user.id,
+                ip,
                 name: 'John Doe',
                 email: 'test@exemple.com',
                 oldPassword: 'wrong-old-password',
@@ -545,9 +574,112 @@ describe('UpdateProfile', () => {
     it('shold not be able to update the profile from non-existing user', async () => {
         await expect(updateProfile.execute({
             userId: 'non-existing-user',
+            ip,
             name: 'Test',
             email: 'test@example.com',
         })).rejects.toMatchObject({ message: 'User not found' });
+    });
+
+    describe('attempt limits', () => {
+        const wrong = { message: 'Old password does not match', statusCode: 400 };
+        const blocked = { message: 'Too many attempts', statusCode: 429 };
+        let userId: string;
+
+        const changePassword = (oldPassword: string, from = ip) => updateProfile.execute({
+            userId,
+            name: 'John Doe',
+            email: 'johndoe@exemple.com',
+            oldPassword,
+            password: '123456',
+            ip: from,
+        });
+
+        const failTimes = async (times: number) => {
+            for (let index = 0; index < times; index += 1) {
+                await expect(changePassword('wrong')).rejects.toMatchObject(wrong);
+            }
+        };
+
+        beforeEach(async () => {
+            const user = await fakeUserRepository.create({
+                name: 'John Doe',
+                email: 'johndoe@exemple.com',
+                password: '123456',
+            });
+            userId = user.id;
+        });
+
+        it('shold block the user in any IP after 5 wrong old passwords', async () => {
+            await failTimes(5);
+
+            const retryAfter = 900;
+            await expect(changePassword('123456')).rejects.toMatchObject({ ...blocked, retryAfter });
+            await expect(changePassword('123456', '203.0.113.2')).rejects.toMatchObject({ ...blocked, retryAfter });
+        });
+
+        it('shold reset the user failures, but not the IP ones, after a right old password', async () => {
+            for (let round = 0; round < 7; round += 1) {
+                await failTimes(4);
+                await changePassword('123456');
+            }
+            await failTimes(2);
+
+            // 30 falhas somadas no IP, embora o usuário só tenha 2.
+            await expect(changePassword('123456')).rejects.toMatchObject(blocked);
+            await expect(changePassword('123456', '203.0.113.2')).resolves.toBeDefined();
+        });
+
+        it('shold share the IP limit with the login', async () => {
+            const authenticateUser = new AuthenticateUserService(
+                fakeUserRepository,
+                fakeHashProvider,
+                fakeAttemptLimiter,
+            );
+            for (let index = 0; index < 30; index += 1) {
+                await expect(authenticateUser.execute({
+                    email: `user${index}@exemple.com`,
+                    password: 'wrong',
+                    ip,
+                })).rejects.toMatchObject({ statusCode: 401 });
+            }
+
+            await expect(changePassword('123456')).rejects.toMatchObject(blocked);
+            await expect(changePassword('123456', '203.0.113.2')).resolves.toBeDefined();
+        });
+
+        it('shold compare at most 5 of 20 simultaneous wrong old passwords', async () => {
+            const compareHash = jest.spyOn(fakeHashProvider, 'compareHash');
+
+            await Promise.allSettled(Array.from({ length: 20 }, () => changePassword('wrong')));
+
+            expect(compareHash).toHaveBeenCalledTimes(5);
+        });
+
+        it('shold not count a failure of the hash comparison', async () => {
+            const compareHash = jest.spyOn(fakeHashProvider, 'compareHash')
+                .mockRejectedValue(new Error('unavailable'));
+            for (let index = 0; index < 40; index += 1) {
+                await expect(changePassword('123456')).rejects.toThrow('unavailable');
+            }
+            compareHash.mockRestore();
+
+            await expect(changePassword('123456')).resolves.toBeDefined();
+        });
+
+        it('shold not use the limiter when only the name changes', async () => {
+            await failTimes(5);
+            const reserve = jest.spyOn(fakeAttemptLimiter, 'reserve');
+
+            const user = await updateProfile.execute({
+                userId,
+                ip,
+                name: 'John Trê',
+                email: 'johndoe@exemple.com',
+            });
+
+            expect(user.name).toBe('John Trê');
+            expect(reserve).not.toHaveBeenCalled();
+        });
     });
 
 });

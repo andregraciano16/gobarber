@@ -5,6 +5,8 @@ import { isAfter, addHours } from 'date-fns';
 import IUserRepository from '../repositories/IUserRepository';
 import IUserTokenRepository from '../repositories/IUserTokenRepository';
 import IHashProvider from '../providers/HashProvider/models/IHashProvider';
+import IAttemptLimiterProvider from '@shared/container/providers/AttemptLimiterProvider/models/IAttemptLimiterProvider';
+import { loginByEmail, oldPasswordByUser } from '../utils/attempts';
 
 interface IRequest {
     token: string;
@@ -23,6 +25,9 @@ class ResetPasswordService {
 
         @inject('HashProvider')
         private hashProvider: IHashProvider,
+
+        @inject('AttemptLimiterProvider')
+        private attemptLimiter: IAttemptLimiterProvider,
     ) {}
 
     public async execute( { token, password }: IRequest): Promise<void> {
@@ -48,6 +53,10 @@ class ResetPasswordService {
         user.password = await this.hashProvider.generateHash(password);
         await this.userRepository.save(user);
         await this.userTokenRepository.deleteAllByUserId(user.id);
+
+        // Quem provou ser dono do e-mail volta a entrar na hora, de qualquer IP: o limite por e-mail
+        // e IP já foi solto pela troca da senha (veja loginByEmailAndIp). O limite por IP continua.
+        await this.attemptLimiter.clear([loginByEmail(user.email), oldPasswordByUser(user.id)]);
     }
 }
 

@@ -111,6 +111,29 @@ Para usar outro banco (por exemplo, um banco descartável de testes), sobrescrev
 | `DB_USER` / `DB_PASS` / `DB_NAME` | Credenciais e banco (obrigatórias; a API não sobe sem elas) | - |
 | `REDIS_HOST` / `REDIS_PORT` / `REDIS_PASS` | Redis (cache e rate limit) | - / `6379` / vazio |
 | `RATE_LIMIT_ENABLED` | `true` ativa o limitador global (5 requisições a cada 5 s por IP) | `false` |
+| `TRUST_PROXY_HOPS` | Quantos proxies confiáveis ficam na frente da API (inteiro de 0 a 99; valor inválido impede a API de subir) | `0` |
+
+## Limite de tentativas de senha
+
+Sempre ligado, independente de `RATE_LIMIT_ENABLED`. Os números ficam em `src/config/attemptLimits.ts`.
+
+| Onde | Conta por | Limite | Bloqueio | Zera ao acertar |
+| --- | --- | --- | --- | --- |
+| Login | e-mail + IP | 5 falhas em 15 min | 15 min | sim |
+| Login | e-mail (qualquer IP) | 50 falhas em 1 h | 15 min | não |
+| Login e senha atual do perfil | IP | 30 falhas em 15 min | 15 min | não |
+| Senha atual do perfil | usuário | 5 falhas em 15 min | 15 min | sim |
+| Recuperação de senha | e-mail | 3 pedidos em 1 h | responde 204, mas não envia e-mail | - |
+| Recuperação de senha | IP | 10 pedidos em 1 h | até o fim da janela | - |
+
+- O bloqueio responde 429 com o cabeçalho `Retry-After` e o corpo `{"status":"error","message":"Too many attempts","retryAfter":<segundos>}`, mesmo com a senha certa. Tentar durante o bloqueio não o prolonga.
+- Redefinir ou trocar a senha libera a conta (login em qualquer IP e senha atual do perfil); o limite por IP continua valendo.
+- Todo pedido de recuperação conta para o IP, inclusive os que já passaram do limite do e-mail.
+- IPv6 é agrupado por /64. As chaves do Redis (`attempts:*`) expiram sozinhas e não contêm o e-mail legível.
+- Com o Redis fora do ar, a contagem continua na memória de cada processo, com os mesmos números, e um aviso é registrado no máximo uma vez por minuto.
+- O teste que compara o script do Redis com a contagem em memória só roda com um Redis de testes: `TEST_REDIS_URL=redis://127.0.0.1:6399 yarn test attemptScript`.
+
+**Ao publicar atrás de um proxy ou balanceador**, defina `TRUST_PROXY_HOPS` com o número exato de proxies. Com `0`, todos os usuários aparecem com o IP do proxy e um bloqueia os outros. Com um número maior que o real, o cliente consegue falsificar o próprio IP. Pelo mesmo motivo, não deixe a porta da API acessível por fora do proxy.
 
 ## Notificações (migração do Mongo)
 

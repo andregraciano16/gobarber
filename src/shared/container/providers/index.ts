@@ -12,7 +12,15 @@ import EtherealMailProvider from './MailProvider/implementations/EtherealMailPro
 import IMailTemplateProvider from './MailTemplateProvider/models/IMailTemplateProvider';
 import HandlebarsMailTemplateProvider from './MailTemplateProvider/implementations/HandlebarsMailTemplateProvider';
 
+import IAttemptLimiterProvider from './AttemptLimiterProvider/models/IAttemptLimiterProvider';
+import RedisAttemptLimiterProvider from './AttemptLimiterProvider/implementations/RedisAttemptLimiterProvider';
+
 import './CacheProvider';
+
+container.registerSingleton<IAttemptLimiterProvider> (
+    'AttemptLimiterProvider',
+    RedisAttemptLimiterProvider,
+);
 
 container.registerSingleton<IStorageProvider> (
     'StorageProvider',
