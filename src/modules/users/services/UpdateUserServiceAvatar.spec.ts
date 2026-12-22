@@ -1,12 +1,15 @@
 import FakeStorageProvider from '@shared/container/providers/StorageProvider/fakes/FakeSotrageProvider';
 import FakeImageProvider from '@shared/container/providers/ImageProvider/fakes/FakeImageProvider';
+import FakeCacheProvider from '@shared/container/providers/CacheProvider/fakes/FakeRedisCacheProvider';
 import AppError from '@shared/error/AppError';
+import providerAppointmentsCacheKey from '@modules/appointments/utils/providerAppointmentsCacheKey';
 import FakeUserRepository from '../repositories/fakes/FakeUsersRepository';
 import UpdateUserAvatarService from './UpdateUserServiceAvatar';
 
 let fakeUserRepository: FakeUserRepository;
 let fakeStorageProvider: FakeStorageProvider;
 let fakeImageProvider: FakeImageProvider;
+let fakeCacheProvider: FakeCacheProvider;
 let updateUser: UpdateUserAvatarService;
 
 describe('UpdateUserAvatar', () => {
@@ -16,12 +19,30 @@ describe('UpdateUserAvatar', () => {
         fakeStorageProvider = new FakeStorageProvider();
 
         fakeImageProvider = new FakeImageProvider();
+        fakeCacheProvider = new FakeCacheProvider();
 
         updateUser = new UpdateUserAvatarService(
             fakeUserRepository,
             fakeStorageProvider,
             fakeImageProvider,
+            fakeCacheProvider,
         );
+    });
+
+    it('should clear the cached lists that show the avatar', async () => {
+        const user = await fakeUserRepository.create({
+            name: 'John Doe',
+            email: 'johndoe@exemple.com',
+            password: '123456',
+        });
+        const agendaKey = providerAppointmentsCacheKey('someone', { year: 2020, month: 5, day: 20 });
+        await fakeCacheProvider.save('providers-list:public:someone', []);
+        await fakeCacheProvider.save(agendaKey, []);
+
+        await updateUser.execute({ userId: user.id, avatarFilename: 'avatar.jpg' });
+
+        expect(await fakeCacheProvider.recover('providers-list:public:someone')).toBeNull();
+        expect(await fakeCacheProvider.recover(agendaKey)).toBeNull();
     });
 
     it('should be able to create new user', async () => {

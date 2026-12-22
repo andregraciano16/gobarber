@@ -1,4 +1,4 @@
-import { startOfHour,isBefore, getHours, format } from 'date-fns';
+import { startOfHour, isBefore, getHours, format, getYear, getMonth, getDate } from 'date-fns';
 import { injectable, inject } from 'tsyringe';
 
 import AppError from '../../../shared/error/AppError';
@@ -6,6 +6,7 @@ import AppointmentAlreadyBookedError from '../errors/AppointmentAlreadyBookedErr
 import Appointment from '../infra/typeorm/entities/Appointment';
 import IAppointmentsRepository from '../repositories/IAppointmentsRepository';
 import INotificationRepository from '@modules/notifications/repositories/INotificationRepository';
+import providerAppointmentsCacheKey from '../utils/providerAppointmentsCacheKey';
 import ICacheProvider from '@shared/container/providers/CacheProvider/models/ICacheProvider';
 import IUserRepository from '@modules/users/repositories/IUserRepository';
 
@@ -77,7 +78,11 @@ class CreateAppointmentService {
         });
 
         await this.cacheProvider.invalidate(
-            `provider-appointments:${providerId}:${format(appointmentDate, 'yyyy-M-d')}`
+            providerAppointmentsCacheKey(providerId, {
+                year: getYear(appointmentDate),
+                month: getMonth(appointmentDate) + 1,
+                day: getDate(appointmentDate),
+            }),
         );
 
         return appointment;

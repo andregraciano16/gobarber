@@ -51,6 +51,7 @@
 **RN**
 
 - A notificação deve ter um status de lida ou não lida para que o prestador possa controlar.
+- A agenda do prestador mostra apenas nome e foto dos clientes, sem e-mail nem outros dados pessoais.
 
 # Agendamento de serviço
 

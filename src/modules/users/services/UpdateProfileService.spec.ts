@@ -1,4 +1,6 @@
 import AppError from '@shared/error/AppError';
+import providerAppointmentsCacheKey from '@modules/appointments/utils/providerAppointmentsCacheKey';
+import FakeCacheProvider from '@shared/container/providers/CacheProvider/fakes/FakeRedisCacheProvider';
 import FakeHashProvider from '../providers/HashProvider/fakes/FakeHashProvider';
 import FakeUserRepository from '../repositories/fakes/FakeUsersRepository';
 import FakeUserTokenRepository from '../repositories/fakes/FakeUserTokenRepository';
@@ -7,6 +9,7 @@ import UpdateProfileService from './UpdateProfileService';
 let fakeUserRepository: FakeUserRepository;
 let fakeHashProvider: FakeHashProvider;
 let fakeUserTokenRepository: FakeUserTokenRepository;
+let fakeCacheProvider: FakeCacheProvider;
 let updateProfile: UpdateProfileService;
 
 describe('UpdateProfile', () => {
@@ -15,12 +18,35 @@ describe('UpdateProfile', () => {
         fakeUserRepository = new FakeUserRepository();
         fakeHashProvider = new FakeHashProvider();
         fakeUserTokenRepository = new FakeUserTokenRepository();
+        fakeCacheProvider = new FakeCacheProvider();
 
         updateProfile = new UpdateProfileService(
             fakeUserRepository,
             fakeHashProvider,
             fakeUserTokenRepository,
+            fakeCacheProvider,
         );
+    });
+
+    it.each([
+        ['clear', 'the name changes', { name: 'John Trê' }, null],
+        ['clear', 'the same profile is saved again', { name: 'John Doe' }, null],
+        ['clear', 'name and password change', { name: 'John Trê', oldPassword: '123456', password: '123123' }, null],
+        ['keep', 'only the password changes', { name: 'John Doe', oldPassword: '123456', password: '123123' }, []],
+    ])('shold %s the cached lists when %s', async (_, __, changes, cached) => {
+        const user = await fakeUserRepository.create({
+            name: 'John Doe',
+            email: 'johndoe@exemple.com',
+            password: '123456',
+        });
+        const agendaKey = providerAppointmentsCacheKey('someone', { year: 2020, month: 5, day: 20 });
+        await fakeCacheProvider.save('providers-list:public:someone', []);
+        await fakeCacheProvider.save(agendaKey, []);
+
+        await updateProfile.execute({ userId: user.id, email: user.email, ...changes });
+
+        expect(await fakeCacheProvider.recover('providers-list:public:someone')).toEqual(cached);
+        expect(await fakeCacheProvider.recover(agendaKey)).toEqual(cached);
     });
 
     describe('password reset links', () => {
