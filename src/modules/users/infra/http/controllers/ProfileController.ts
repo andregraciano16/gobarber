@@ -23,7 +23,7 @@ export default class ProfileController {
 
         const updateProfile = container.resolve(UpdateProfileService);
 
-        const user = await updateProfile.execute({
+        const { user, token } = await updateProfile.execute({
             userId,
             name,
             email,
@@ -32,6 +32,7 @@ export default class ProfileController {
             ip: request.ip,
         });
 
-        return response.json(instanceToInstance(user));
+        // Sem troca de senha o token é undefined e não aparece no JSON.
+        return response.json({ ...instanceToInstance(user), token });
     }
 }

@@ -54,6 +54,7 @@ describe('ListProvider', () => {
             email: 'johndoe@exemple.com',
             password: '123456',
         });
+        await fakeUsersRepository.update(provider.id, { avatar: 'avatar.png' });
         provider.avatar = 'avatar.png';
 
         const findAllProviders = jest.spyOn(fakeUsersRepository, 'findAllProviders');

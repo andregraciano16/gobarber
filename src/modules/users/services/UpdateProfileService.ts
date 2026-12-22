@@ -3,8 +3,10 @@ import { injectable, inject } from 'tsyringe';
 import User from '../infra/typeorm/entities/User';
 import AppError from '../../../shared/error/AppError';
 import EmailAlreadyInUseError from '../errors/EmailAlreadyInUseError';
+import IUpdateUserDTO from '../dtos/IUpdateUserDTO';
 import normalizeEmail from '../utils/normalizeEmail';
 import { oldPasswordByUser, passwordByIp } from '../utils/attempts';
+import { createSessionToken } from '../utils/sessionToken';
 import IUserRepository from '../repositories/IUserRepository';
 import IUserTokenRepository from '../repositories/IUserTokenRepository';
 import IHashProvider from '../providers/HashProvider/models/IHashProvider';
@@ -18,6 +20,12 @@ interface IRequest {
     oldPassword?: string;
     password?: string;
     ip: string | undefined;
+}
+
+interface IResponse {
+    user: User;
+    // Só quando a senha muda: as sessões abertas, inclusive a desta requisição, deixam de valer.
+    token?: string;
 }
 
 @injectable()
@@ -36,7 +44,7 @@ class UpdateProfileService {
         private attemptLimiter: IAttemptLimiterProvider,
     ) { }
 
-    public async execute({ userId, name, email, password, oldPassword, ip }: IRequest): Promise<User> {
+    public async execute({ userId, name, email, password, oldPassword, ip }: IRequest): Promise<IResponse> {
         const user = await this.userRepository.findById(userId);
 
         if (!user) {
@@ -70,29 +78,57 @@ class UpdateProfileService {
             : undefined;
 
         const nameChanged = name !== user.name;
+        const oldPasswordChecked = emailChanged || newPasswordHash !== undefined;
+        const changes: IUpdateUserDTO = { name };
 
-        user.name = name;
-        user.email = email;
-
-        if (newPasswordHash) {
-            user.password = newPasswordHash;
+        if (emailChanged) {
+            changes.email = email;
         }
 
-        const updatedUser = await this.userRepository.save(user);
+        if (newPasswordHash) {
+            changes.password = newPasswordHash;
+        }
+
+        // A senha atual pode ter mudado depois de conferida: nesse caso nada é gravado.
+        const updatedUser = await this.userRepository.update(
+            userId,
+            changes,
+            oldPasswordChecked ? user.password : undefined,
+        );
+
+        if (!updatedUser) {
+            throw new AppError(oldPasswordChecked ? 'Old password does not match' : 'User not found');
+        }
 
         // Links de redefinição já enviados (inclusive para o e-mail antigo) deixam de valer.
-        if (emailChanged || newPasswordHash) {
+        if (oldPasswordChecked) {
             await this.userTokenRepository.deleteAllByUserId(user.id);
         }
 
         // Nome e foto aparecem na lista de prestadores e na agenda, que ficam em cache sem expirar.
         // Sem troca de e-mail ou senha limpa sempre: se o cache falhar depois do save, basta salvar de novo.
-        if (nameChanged || !(emailChanged || newPasswordHash)) {
-            await this.cacheProvider.invalidatePrefix('providers-list');
-            await this.cacheProvider.invalidatePrefix('provider-appointments');
+        if (nameChanged || !oldPasswordChecked) {
+            const listsCleared = this.clearCachedLists();
+
+            if (newPasswordHash) {
+                // As sessões já caíram: um cache fora do ar não pode atrasar nem esconder o token novo.
+                listsCleared.catch(err => {
+                    console.error('Failed to clear the cached lists after a password change', err);
+                });
+            } else {
+                await listsCleared;
+            }
         }
 
-        return updatedUser;
+        return {
+            user: updatedUser,
+            token: newPasswordHash && createSessionToken(user.id, newPasswordHash),
+        };
+    }
+
+    private async clearCachedLists(): Promise<void> {
+        await this.cacheProvider.invalidatePrefix('providers-list');
+        await this.cacheProvider.invalidatePrefix('provider-appointments');
     }
 
     private async checkOldPassword(user: User, oldPassword: string, ip: string | undefined): Promise<void> {

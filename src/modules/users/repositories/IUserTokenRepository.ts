@@ -5,4 +5,6 @@ export default interface IUserTokensRepository {
     findByToken(token: string): Promise<UserToken | undefined>;
     delete(id: string): Promise<void>;
     deleteAllByUserId(userId: string): Promise<void>;
+    // Apaga todos os links do usuário e diz se este ainda existia: entre pedidos simultâneos, só um recebe true.
+    consume(userToken: UserToken): Promise<boolean>;
 }

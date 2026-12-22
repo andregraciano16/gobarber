@@ -9,6 +9,8 @@ import FakeUserTokenRepository from '../repositories/fakes/FakeUserTokenReposito
 import ResetPasswordService from './ResetPasswordService';
 import AuthenticateUserService from './AuthenticateUserService';
 import { loginByEmail, oldPasswordByUser, passwordByIp } from '../utils/attempts';
+import BCryptHashProvider from '../providers/HashProvider/implementation/BCryptHashProvider';
+import { createSessionToken, isSessionActive, readSessionToken } from '../utils/sessionToken';
 
 describe('ResetPasswordService', () => {
 
@@ -125,6 +127,86 @@ describe('ResetPasswordService', () => {
             token,
         })).rejects.toBeInstanceOf(AppError);
 
+    });
+
+    it.each([
+        ['another password', '654321'],
+        ['the same password', '123456'],
+    ])('should end the open sessions when resetting to %s', async (_, password) => {
+        const hashProvider = new BCryptHashProvider();
+        const user = await fakeUserRepository.create({
+            name: 'John Doe',
+            email: 'Johndoe@exemple.com',
+            password: await hashProvider.generateHash('123456'),
+        });
+        const session = readSessionToken(createSessionToken(user.id, user.password));
+        const { token } = await fakeUserTokenRepository.generate(user.id);
+        resetPassword = new ResetPasswordService(
+            fakeUserRepository,
+            fakeUserTokenRepository,
+            hashProvider,
+            fakeAttemptLimiter,
+        );
+        expect(session && isSessionActive(session, user.password)).toBe(true);
+
+        await resetPassword.execute({ password, token });
+
+        const updatedUser = await fakeUserRepository.findById(user.id);
+        expect(session && updatedUser && isSessionActive(session, updatedUser.password)).toBe(false);
+    });
+
+    describe('simultaneous changes', () => {
+        const refused = { message: 'User token does not exists', statusCode: 400 };
+        let userId: string;
+
+        // Executa a outra mudança depois de este pedido ler o usuário e antes de ele gravar.
+        const duringTheHash = (change: () => Promise<unknown>) =>
+            jest.spyOn(fakeHashProvider, 'generateHash').mockImplementationOnce(async payload => {
+                await change();
+                return payload;
+            });
+
+        beforeEach(async () => {
+            const user = await fakeUserRepository.create({
+                name: 'John Doe',
+                email: 'johndoe@exemple.com',
+                password: '123456',
+            });
+            userId = user.id;
+        });
+
+        it.each([
+            ['the same link', false],
+            ['another link of the user', true],
+        ])('should accept only one of two resets with %s', async (_, otherLink) => {
+            const first = await fakeUserTokenRepository.generate(userId);
+            const second = otherLink ? await fakeUserTokenRepository.generate(userId) : first;
+            duringTheHash(() => resetPassword.execute({ password: 'winner', token: second.token }));
+
+            await expect(resetPassword.execute({ password: 'loser', token: first.token }))
+                .rejects.toMatchObject(refused);
+
+            expect((await fakeUserRepository.findById(userId))?.password).toBe('winner');
+        });
+
+        it('should refuse the reset when the password was changed after the link was checked', async () => {
+            const { token } = await fakeUserTokenRepository.generate(userId);
+            duringTheHash(() => fakeUserRepository.update(userId, { password: 'from-profile' }));
+
+            await expect(resetPassword.execute({ password: 'loser', token })).rejects.toMatchObject(refused);
+
+            expect((await fakeUserRepository.findById(userId))?.password).toBe('from-profile');
+        });
+
+        it('should keep the name, email and avatar changed during the reset', async () => {
+            const { token } = await fakeUserTokenRepository.generate(userId);
+            const changes = { name: 'John Trê', email: 'johntre@exemple.com', avatar: 'avatar.jpg' };
+            duringTheHash(() => fakeUserRepository.update(userId, changes));
+
+            await resetPassword.execute({ password: '654321', token });
+
+            expect(await fakeUserRepository.findById(userId)).toMatchObject({ ...changes, password: '654321' });
+        });
     });
 
     describe('attempt limits', () => {

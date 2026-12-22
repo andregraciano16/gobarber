@@ -2,7 +2,6 @@ import { QueryFailedError } from 'typeorm';
 
 import AppDataSource from '@shared/infra/typeorm/data-source';
 import EmailAlreadyInUseError from '@modules/users/errors/EmailAlreadyInUseError';
-import User from '../entities/User';
 import UsersRepository from './UserRepository';
 
 jest.mock('@shared/infra/typeorm/data-source', () => ({
@@ -14,6 +13,8 @@ const ormRepository = {
     create: jest.fn(data => ({ ...data })),
     save: jest.fn(async user => user),
     findOne: jest.fn(),
+    findOneBy: jest.fn(),
+    update: jest.fn(async () => ({ affected: 1 })),
 };
 
 const data = { name: 'John Doe', email: 'JohnDoe@Exemple.com', password: '123456' };
@@ -61,29 +62,43 @@ describe('UsersRepository', () => {
         expect(savedEmails).toEqual(['johndoe@exemple.com']);
     });
 
-    it('should save the lowercase email', async () => {
-        const savedEmails = captureSavedEmails();
+    it('should update only the given fields, with the lowercase email, and return the stored user', async () => {
+        const stored = { ...data, id: 'user' };
+        ormRepository.findOneBy.mockResolvedValue(stored);
 
-        const user = await usersRepository.save(Object.assign(new User(), { id: 'user' }, data));
+        await expect(usersRepository.update('user', { avatar: 'avatar.jpg' })).resolves.toBe(stored);
+        await expect(usersRepository.update('user', { email: 'JohnDoe@Exemple.com' })).resolves.toBe(stored);
 
-        expect(user).toMatchObject({ id: 'user', email: 'johndoe@exemple.com' });
-        expect(savedEmails).toEqual(['johndoe@exemple.com']);
+        expect(ormRepository.update.mock.calls).toEqual([
+            [{ id: 'user' }, { avatar: 'avatar.jpg' }],
+            [{ id: 'user' }, { email: 'johndoe@exemple.com' }],
+        ]);
+        expect(ormRepository.save).not.toHaveBeenCalled();
+    });
+
+    it('should tell when no user has the id and the current password', async () => {
+        ormRepository.update.mockResolvedValueOnce({ affected: 0 });
+
+        await expect(usersRepository.update('user', { password: 'new-hash' }, 'old-hash')).resolves.toBeUndefined();
+
+        expect(ormRepository.update).toHaveBeenCalledWith(
+            { id: 'user', password: 'old-hash' },
+            { password: 'new-hash' },
+        );
     });
 
     it.each([
         ['the original constraint', 'Key (email)=(johndoe@exemple.com) already exists.'],
         ['the case insensitive index', 'Key (lower(email::text))=(johndoe@exemple.com) already exists.'],
         ['a localized message', 'Chave (email)=(johndoe@exemple.com) já existe.'],
-    ])('should translate the email unique violation of %s on create and save', async (_, detail) => {
+    ])('should translate the email unique violation of %s on create and update', async (_, detail) => {
         const failure = databaseError({ code: '23505', table: 'users', detail });
 
         ormRepository.save.mockRejectedValueOnce(failure);
         await expect(usersRepository.create(data)).rejects.toBeInstanceOf(EmailAlreadyInUseError);
 
-        ormRepository.save.mockRejectedValueOnce(failure);
-        await expect(
-            usersRepository.save(Object.assign(new User(), data)),
-        ).rejects.toBeInstanceOf(EmailAlreadyInUseError);
+        ormRepository.update.mockRejectedValueOnce(failure);
+        await expect(usersRepository.update('user', data)).rejects.toBeInstanceOf(EmailAlreadyInUseError);
     });
 
     it.each([
@@ -109,7 +124,7 @@ describe('UsersRepository', () => {
         ormRepository.save.mockRejectedValueOnce(failure);
         await expect(usersRepository.create(data)).rejects.toBe(failure);
 
-        ormRepository.save.mockRejectedValueOnce(failure);
-        await expect(usersRepository.save(Object.assign(new User(), data))).rejects.toBe(failure);
+        ormRepository.update.mockRejectedValueOnce(failure);
+        await expect(usersRepository.update('user', data)).rejects.toBe(failure);
     });
 });

@@ -30,6 +30,16 @@ class UsersTokenRepository implements IUserTokenRepository {
         await this.ormRepository.delete({ userId });
     }
 
+    public async consume({ id, userId }: UserToken): Promise<boolean> {
+        const { raw } = await this.ormRepository
+            .createQueryBuilder()
+            .delete()
+            .where({ userId })
+            .returning('id')
+            .execute();
+        return (raw as { id: string }[]).some(deleted => deleted.id === id);
+    }
+
     public async delete(id: string): Promise<void> {
         await this.ormRepository.delete(id);
     }

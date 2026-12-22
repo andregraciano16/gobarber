@@ -60,15 +60,22 @@ class UpdateUserServiceAvatar {
             throw error;
         }
 
-        user.avatar = filename;
+        const updatedUser = await this.userRepository.update(userId, { avatar: filename });
 
-        await this.userRepository.save(user);
+        if (!updatedUser) {
+            // O usuário foi apagado durante o envio: ninguém mais aponta para o arquivo novo.
+            await this.storageProvider.deleteFile(filename);
+            throw new AppError(
+                'Only authencated users can change avatar. ',
+                401,
+            );
+        }
 
         // Nome e foto aparecem na lista de prestadores e na agenda, que ficam em cache sem expirar.
         await this.cacheProvider.invalidatePrefix('providers-list');
         await this.cacheProvider.invalidatePrefix('provider-appointments');
 
-        return user;
+        return updatedUser;
     }
 }
 

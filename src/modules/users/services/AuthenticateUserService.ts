@@ -1,13 +1,12 @@
-import { sign } from 'jsonwebtoken';
 import { injectable, inject } from 'tsyringe';
 
 import User from '../infra/typeorm/entities/User';
-import authConfig from '../../../config/auth';
 import AppError from '../../../shared/error/AppError';
 import IAttemptLimiterProvider from '@shared/container/providers/AttemptLimiterProvider/models/IAttemptLimiterProvider';
 import IUserRepository from '../repositories/IUserRepository';
 import IHashPovider from '../providers/HashProvider/models/IHashProvider';
 import { loginByEmail, loginByEmailAndIp, passwordByIp } from '../utils/attempts';
+import { createSessionToken } from '../utils/sessionToken';
 import unknownUserHash from '../utils/unknownUserHash';
 
 interface IRequest {
@@ -63,13 +62,8 @@ class AuthenticateUserService {
         await this.attemptLimiter.clear([byEmailAndIp]);
         await this.attemptLimiter.release(otherAttempts);
 
-        const { secret, expiresIn } = authConfig.jwt;
-
-        const token = sign({}, secret, {
-            algorithm: 'HS256',
-            subject: user.id,
-            expiresIn,
-        });
+        // Usa o hash que foi comparado: se a senha mudou durante o login, o token já nasce inválido.
+        const token = createSessionToken(user.id, passwordHash);
 
         return {
             user,

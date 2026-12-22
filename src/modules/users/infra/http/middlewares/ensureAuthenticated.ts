@@ -1,18 +1,14 @@
 import { Request, Response, NextFunction } from 'express';
-import { verify } from 'jsonwebtoken';
-import authConfig from '../../../../../config/auth';
+import { container } from 'tsyringe';
 import AppError from '../../../../../shared/error/AppError';
+import IUserRepository from '@modules/users/repositories/IUserRepository';
+import { isSessionActive, readSessionToken } from '@modules/users/utils/sessionToken';
 
-interface TokenPayload {
-    iat: number;
-    exp: number;
-    sub: string;
-}
-export default function ensureAuthenticated(
+export default async function ensureAuthenticated(
     request: Request,
     response: Response,
     next: NextFunction,
-): void {
+): Promise<void> {
     const authHeader = request.headers.authorization;
 
     if (!authHeader) {
@@ -20,18 +16,23 @@ export default function ensureAuthenticated(
     }
 
     const [, token] = authHeader.split(' ');
+    const session = readSessionToken(token);
 
-    try {
-        const decoded = verify(token, authConfig.jwt.secret, {
-            algorithms: ['HS256'],
-        });
-
-        const { sub } = decoded as TokenPayload;
-        request.user = {
-            id: sub,
-        };
-        return next();
-    } catch {
+    if (!session) {
         throw new AppError('Invalid JWT token', 401);
     }
+
+    // Uma falha do banco segue como erro 500: responder 401 faria os clientes encerrarem a sessão.
+    const userRepository = container.resolve<IUserRepository>('UserRepository');
+    const user = await userRepository.findById(session.userId);
+
+    if (!user || !isSessionActive(session, user.password)) {
+        throw new AppError('Invalid JWT token', 401);
+    }
+
+    request.user = {
+        id: user.id,
+    };
+
+    next();
 }

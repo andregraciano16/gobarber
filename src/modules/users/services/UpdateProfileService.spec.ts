@@ -7,6 +7,7 @@ import FakeUserRepository from '../repositories/fakes/FakeUsersRepository';
 import FakeUserTokenRepository from '../repositories/fakes/FakeUserTokenRepository';
 import UpdateProfileService from './UpdateProfileService';
 import AuthenticateUserService from './AuthenticateUserService';
+import { createSessionToken, isSessionActive, readSessionToken } from '../utils/sessionToken';
 
 const ip = '203.0.113.1';
 
@@ -101,7 +102,7 @@ describe('UpdateProfile', () => {
         it('shold keep the links when the change is not saved', async () => {
             const user = await createUser('johndoe@exemple.com');
             const { token } = await fakeUserTokenRepository.generate(user.id);
-            jest.spyOn(fakeUserRepository, 'save').mockRejectedValueOnce(new Error('database error'));
+            jest.spyOn(fakeUserRepository, 'update').mockRejectedValueOnce(new Error('database error'));
 
             await expect(updateProfile.execute({
                 userId: user.id,
@@ -137,7 +138,7 @@ describe('UpdateProfile', () => {
             password: '123456',
         });
 
-        const updatedUser = await updateProfile.execute({
+        const { user: updatedUser } = await updateProfile.execute({
             userId: user.id,
             ip,
             name: 'John Trê',
@@ -157,7 +158,7 @@ describe('UpdateProfile', () => {
             password: '123456',
         });
 
-        const updatedUser = await updateProfile.execute({
+        const { user: updatedUser } = await updateProfile.execute({
             userId: user.id,
             ip,
             name: 'John Trê',
@@ -176,7 +177,7 @@ describe('UpdateProfile', () => {
             password: '123456',
         });
 
-        const updatedUser = await updateProfile.execute({
+        const { user: updatedUser } = await updateProfile.execute({
             userId: user.id,
             ip,
             name: 'John Trê',
@@ -193,7 +194,7 @@ describe('UpdateProfile', () => {
             email: 'johndoe@exemple.com',
             password: '123456',
         });
-        const save = jest.spyOn(fakeUserRepository, 'save');
+        const update = jest.spyOn(fakeUserRepository, 'update');
 
         await expect(
             updateProfile.execute({
@@ -208,7 +209,7 @@ describe('UpdateProfile', () => {
         });
 
         const stored = await fakeUserRepository.findById(user.id);
-        expect(save).not.toHaveBeenCalled();
+        expect(update).not.toHaveBeenCalled();
         expect(stored?.name).toBe('John Doe');
         expect(stored?.email).toBe('johndoe@exemple.com');
     });
@@ -219,7 +220,7 @@ describe('UpdateProfile', () => {
             email: 'johndoe@exemple.com',
             password: '123456',
         });
-        const save = jest.spyOn(fakeUserRepository, 'save');
+        const update = jest.spyOn(fakeUserRepository, 'update');
 
         await expect(
             updateProfile.execute({
@@ -232,7 +233,7 @@ describe('UpdateProfile', () => {
         ).rejects.toMatchObject({ message: 'Old password does not match' });
 
         const stored = await fakeUserRepository.findById(user.id);
-        expect(save).not.toHaveBeenCalled();
+        expect(update).not.toHaveBeenCalled();
         expect(stored?.name).toBe('John Doe');
         expect(stored?.email).toBe('johndoe@exemple.com');
         expect(stored?.password).toBe('123456');
@@ -245,7 +246,7 @@ describe('UpdateProfile', () => {
             password: '123456',
         });
 
-        const updatedUser = await updateProfile.execute({
+        const { user: updatedUser } = await updateProfile.execute({
             userId: user.id,
             ip,
             name: 'John Doe',
@@ -264,7 +265,7 @@ describe('UpdateProfile', () => {
             password: '123456',
         });
 
-        const updatedUser = await updateProfile.execute({
+        const { user: updatedUser } = await updateProfile.execute({
             userId: user.id,
             ip,
             name: 'John Doe',
@@ -289,7 +290,7 @@ describe('UpdateProfile', () => {
             email: 'test@exemple.com',
             password: '123456',
         });
-        const save = jest.spyOn(fakeUserRepository, 'save');
+        const update = jest.spyOn(fakeUserRepository, 'update');
 
         await expect(
             updateProfile.execute({
@@ -302,7 +303,7 @@ describe('UpdateProfile', () => {
         ).rejects.toMatchObject({ message: 'Email already in use' });
 
         const stored = await fakeUserRepository.findById(user.id);
-        expect(save).not.toHaveBeenCalled();
+        expect(update).not.toHaveBeenCalled();
         expect(stored?.name).toBe('Test');
         expect(stored?.email).toBe('test@exemple.com');
     });
@@ -363,7 +364,7 @@ describe('UpdateProfile', () => {
             password: '123456',
         });
 
-        const updatedUser = await updateProfile.execute({
+        const { user: updatedUser } = await updateProfile.execute({
             userId: user.id,
             ip,
             name: 'John Trê',
@@ -381,8 +382,9 @@ describe('UpdateProfile', () => {
             password: '123456',
         });
         user.email = 'JohnDoe@exemple.com';
+        jest.spyOn(fakeUserRepository, 'findById').mockResolvedValueOnce(user);
 
-        const updatedUser = await updateProfile.execute({
+        const { user: updatedUser } = await updateProfile.execute({
             userId: user.id,
             ip,
             name: 'John Doe',
@@ -399,7 +401,7 @@ describe('UpdateProfile', () => {
             password: '123456',
         });
 
-        const updatedUser = await updateProfile.execute({
+        const { user: updatedUser } = await updateProfile.execute({
             userId: user.id,
             ip,
             name: 'John Doe',
@@ -421,7 +423,7 @@ describe('UpdateProfile', () => {
             email: 'test@exemple.com',
             password: '123456',
         });
-        const save = jest.spyOn(fakeUserRepository, 'save');
+        const update = jest.spyOn(fakeUserRepository, 'update');
 
         await expect(
             updateProfile.execute({
@@ -434,7 +436,7 @@ describe('UpdateProfile', () => {
         ).rejects.toMatchObject({ message: 'Email already in use', statusCode: 400 });
 
         const stored = await fakeUserRepository.findById(user.id);
-        expect(save).not.toHaveBeenCalled();
+        expect(update).not.toHaveBeenCalled();
         expect(stored?.name).toBe('Test');
         expect(stored?.email).toBe('test@exemple.com');
     });
@@ -478,7 +480,7 @@ describe('UpdateProfile', () => {
             email: 'other@exemple.com',
             password: 'abcdef',
         });
-        const save = jest.spyOn(fakeUserRepository, 'save');
+        const update = jest.spyOn(fakeUserRepository, 'update');
 
         await expect(
             updateProfile.execute({
@@ -492,7 +494,7 @@ describe('UpdateProfile', () => {
         ).rejects.toMatchObject({ message: 'Email already in use' });
 
         const stored = await fakeUserRepository.findById(user.id);
-        expect(save).not.toHaveBeenCalled();
+        expect(update).not.toHaveBeenCalled();
         expect(stored?.name).toBe('John Doe');
         expect(stored?.email).toBe('johndoe@exemple.com');
         expect(stored?.password).toBe('123456');
@@ -506,7 +508,7 @@ describe('UpdateProfile', () => {
             password: '123456',
         });
 
-        const updateUser = await updateProfile.execute({
+        const { user: updateUser } = await updateProfile.execute({
             userId: user.id,
             ip,
             name: 'John Doe',
@@ -525,7 +527,7 @@ describe('UpdateProfile', () => {
             email: 'test@exemple.com',
             password: '123456',
         });
-        const save = jest.spyOn(fakeUserRepository, 'save');
+        const update = jest.spyOn(fakeUserRepository, 'update');
 
         await expect(
             updateProfile.execute({
@@ -540,7 +542,7 @@ describe('UpdateProfile', () => {
         });
 
         const stored = await fakeUserRepository.findById(user.id);
-        expect(save).not.toHaveBeenCalled();
+        expect(update).not.toHaveBeenCalled();
         expect(stored?.name).toBe('Test');
         expect(stored?.password).toBe('123456');
     });
@@ -552,7 +554,7 @@ describe('UpdateProfile', () => {
             email: 'test@exemple.com',
             password: '123456',
         });
-        const save = jest.spyOn(fakeUserRepository, 'save');
+        const update = jest.spyOn(fakeUserRepository, 'update');
 
         await expect(
             updateProfile.execute({
@@ -566,7 +568,7 @@ describe('UpdateProfile', () => {
         ).rejects.toMatchObject({ message: 'Old password does not match' });
 
         const stored = await fakeUserRepository.findById(user.id);
-        expect(save).not.toHaveBeenCalled();
+        expect(update).not.toHaveBeenCalled();
         expect(stored?.name).toBe('Test');
         expect(stored?.password).toBe('123456');
     });
@@ -578,6 +580,185 @@ describe('UpdateProfile', () => {
             name: 'Test',
             email: 'test@example.com',
         })).rejects.toMatchObject({ message: 'User not found' });
+    });
+
+    describe('sessions', () => {
+        const isActive = (token: string | undefined, passwordHash: string) => {
+            const session = token ? readSessionToken(token) : undefined;
+            return session !== undefined && isSessionActive(session, passwordHash);
+        };
+
+        const createUser = () => fakeUserRepository.create({
+            name: 'John Doe',
+            email: 'johndoe@exemple.com',
+            password: '123456',
+        });
+
+        it('shold end the open sessions and return a new one when the password changes', async () => {
+            const { id } = await createUser();
+            const before = createSessionToken(id, '123456');
+
+            const { user, token } = await updateProfile.execute({
+                userId: id,
+                ip,
+                name: 'John Doe',
+                email: 'johndoe@exemple.com',
+                oldPassword: '123456',
+                password: '123123',
+            });
+
+            expect(isActive(before, user.password)).toBe(false);
+            expect(isActive(token, user.password)).toBe(true);
+            expect(token && readSessionToken(token)?.userId).toBe(id);
+        });
+
+        it('shold create the new session from the hash saved by this request', async () => {
+            const { id } = await createUser();
+            jest.spyOn(fakeHashProvider, 'generateHash').mockResolvedValueOnce('hash-of-this-request');
+            // Outra troca de senha termina logo depois da gravação desta.
+            jest.spyOn(fakeUserTokenRepository, 'deleteAllByUserId').mockImplementationOnce(async () => {
+                await fakeUserRepository.update(id, { password: 'hash-of-another-request' });
+            });
+
+            const { token } = await updateProfile.execute({
+                userId: id,
+                ip,
+                name: 'John Doe',
+                email: 'johndoe@exemple.com',
+                oldPassword: '123456',
+                password: '123123',
+            });
+
+            expect(isActive(token, 'hash-of-this-request')).toBe(true);
+            expect(isActive(token, 'hash-of-another-request')).toBe(false);
+        });
+
+        it.each([
+            ['name', { name: 'John Trê', email: 'johndoe@exemple.com' }],
+            ['name, even with the old password', { name: 'John Trê', email: 'johndoe@exemple.com', oldPassword: '123456' }],
+            ['email', { name: 'John Doe', email: 'johntre@exemple.com', oldPassword: '123456' }],
+        ])('shold keep the sessions and not return a new one when only the %s changes', async (_, changes) => {
+            const { id } = await createUser();
+            const before = createSessionToken(id, '123456');
+
+            const { user, token } = await updateProfile.execute({ userId: id, ip, ...changes });
+
+            expect(token).toBeUndefined();
+            expect(isActive(before, user.password)).toBe(true);
+        });
+    });
+
+    describe('simultaneous changes', () => {
+        const refused = { message: 'Old password does not match', statusCode: 400 };
+        let userId: string;
+
+        const execute = (changes: { name?: string; email?: string; oldPassword?: string; password?: string }) =>
+            updateProfile.execute({ userId, ip, name: 'John Doe', email: 'johndoe@exemple.com', ...changes });
+
+        // Executa a outra mudança logo depois de este pedido ler o usuário.
+        const afterReading = (change: () => Promise<unknown>) => {
+            const findById = fakeUserRepository.findById.bind(fakeUserRepository);
+            jest.spyOn(fakeUserRepository, 'findById').mockImplementationOnce(async id => {
+                const user = await findById(id);
+                await change();
+                return user;
+            });
+        };
+
+        beforeEach(async () => {
+            const user = await fakeUserRepository.create({
+                name: 'John Doe',
+                email: 'johndoe@exemple.com',
+                password: '123456',
+            });
+            userId = user.id;
+        });
+
+        it('shold keep the password, email and avatar changed while only the name is updated', async () => {
+            const changes = { password: '654321', email: 'johntre@exemple.com', avatar: 'avatar.jpg' };
+            afterReading(() => fakeUserRepository.update(userId, changes));
+
+            const { user } = await execute({ name: 'John Trê' });
+
+            expect(user).toMatchObject({ ...changes, name: 'John Trê' });
+            expect(await fakeUserRepository.findById(userId)).toMatchObject({ ...changes, name: 'John Trê' });
+        });
+
+        it.each([
+            ['password', { password: 'loser1' }],
+            ['email', { email: 'johntre@exemple.com' }],
+        ])('shold refuse the %s change when the password checked is no longer the current one', async (_, changes) => {
+            const { token: link } = await fakeUserTokenRepository.generate(userId);
+            afterReading(() => fakeUserRepository.update(userId, { password: 'winner' }));
+
+            await expect(execute({ oldPassword: '123456', ...changes })).rejects.toMatchObject(refused);
+
+            const stored = await fakeUserRepository.findById(userId);
+            expect(stored).toMatchObject({ password: 'winner', email: 'johndoe@exemple.com' });
+            expect(await fakeUserTokenRepository.findByToken(link)).toBeDefined();
+        });
+
+        it('shold accept only one of two simultaneous password changes', async () => {
+            const passwords = ['first1', 'second'];
+
+            const results = await Promise.allSettled(
+                passwords.map(password => execute({ oldPassword: '123456', password })),
+            );
+
+            const winner = results.findIndex(({ status }) => status === 'fulfilled');
+            const refusals = results.filter(({ status }) => status === 'rejected') as PromiseRejectedResult[];
+            expect(refusals).toHaveLength(1);
+            expect(refusals[0].reason).toMatchObject(refused);
+            expect((await fakeUserRepository.findById(userId))?.password).toBe(passwords[winner]);
+        });
+
+        it('shold not succeed when the user is deleted during the update', async () => {
+            jest.spyOn(fakeUserRepository, 'update').mockResolvedValueOnce(undefined);
+
+            await expect(execute({ name: 'John Trê' })).rejects.toMatchObject({ message: 'User not found' });
+        });
+    });
+
+    describe('unavailable cache', () => {
+        let userId: string;
+
+        beforeEach(async () => {
+            const user = await fakeUserRepository.create({
+                name: 'John Doe',
+                email: 'johndoe@exemple.com',
+                password: '123456',
+            });
+            userId = user.id;
+        });
+
+        const rename = (changes = {}) =>
+            updateProfile.execute({ userId, ip, name: 'John Trê', email: 'johndoe@exemple.com', ...changes });
+
+        it('shold return the new session without waiting for the cache, and log its failure', async () => {
+            const log = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+            const failure = new Error('cache unavailable');
+            let fail: () => void = () => undefined;
+            jest.spyOn(fakeCacheProvider, 'invalidatePrefix').mockReturnValueOnce(
+                new Promise((_, reject) => {
+                    fail = () => reject(failure);
+                }),
+            );
+
+            const { token } = await rename({ oldPassword: '123456', password: '123123' });
+            expect(token).toBeDefined();
+            expect(log).not.toHaveBeenCalled();
+
+            fail();
+            await new Promise(resolve => setImmediate(resolve));
+            expect(log).toHaveBeenCalledWith(expect.any(String), failure);
+            log.mockRestore();
+        });
+
+        it('shold still fail when the password does not change', async () => {
+            jest.spyOn(fakeCacheProvider, 'invalidatePrefix').mockRejectedValueOnce(new Error('cache unavailable'));
+
+            await expect(rename()).rejects.toThrow('cache unavailable');
+        });
     });
 
     describe('attempt limits', () => {
@@ -670,7 +851,7 @@ describe('UpdateProfile', () => {
             await failTimes(5);
             const reserve = jest.spyOn(fakeAttemptLimiter, 'reserve');
 
-            const user = await updateProfile.execute({
+            const { user } = await updateProfile.execute({
                 userId,
                 ip,
                 name: 'John Trê',

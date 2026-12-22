@@ -5,6 +5,7 @@ import AppError from '@shared/error/AppError';
 import FakeAttemptLimiterProvider from '@shared/container/providers/AttemptLimiterProvider/fakes/FakeAttemptLimiterProvider';
 import { getRounds } from 'bcryptjs';
 import BCryptHashProvider from '../providers/HashProvider/implementation/BCryptHashProvider';
+import { isSessionActive, readSessionToken } from '../utils/sessionToken';
 import unknownUserHash from '../utils/unknownUserHash';
 
 const ip = '203.0.113.1';
@@ -87,6 +88,45 @@ describe('AuthenticateUser', () => {
             ip,
         })).rejects.toBeInstanceOf(AppError);
 
+    });
+
+    describe('session', () => {
+        const createUser = () => fakeUserRepository.create({
+            name: 'John Doe',
+            email: 'johndoe@exemple.com',
+            password: '123456',
+        });
+
+        const login = async () => {
+            const { token } = await authenticateUser.execute({ email: 'johndoe@exemple.com', password: '123456', ip });
+            const session = readSessionToken(token);
+            if (!session) {
+                throw new Error('invalid token');
+            }
+            return session;
+        };
+
+        it('should create a session tied to the current password', async () => {
+            const user = await createUser();
+
+            const session = await login();
+
+            expect(session.userId).toBe(user.id);
+            expect(isSessionActive(session, '123456')).toBe(true);
+            expect(isSessionActive(session, '654321')).toBe(false);
+        });
+
+        it('should create a session already ended when the password changes during the login', async () => {
+            const user = await createUser();
+            jest.spyOn(fakeHashProvider, 'compareHash').mockImplementationOnce(async () => {
+                await fakeUserRepository.update(user.id, { password: '654321' });
+                return true;
+            });
+
+            const session = await login();
+
+            expect(isSessionActive(session, '654321')).toBe(false);
+        });
     });
 
     describe('attempt limits', () => {
