@@ -4,6 +4,11 @@ const { compilerOptions } = require('./tsconfig.json');
 // For a detailed explanation regarding each configuration property, visit:
 // https://jestjs.io/docs/en/configuration.html
 
+// Os testes escrevem datas no fuso do negócio, então valem em qualquer máquina. Precisa ser aqui:
+// dentro dos testes process.env é uma cópia, e mudar TZ não tem efeito.
+process.env.TZ = 'America/Sao_Paulo';
+process.env.APP_TIMEZONE = 'America/Sao_Paulo';
+
 module.exports = {
   // All imported modules in your tests should be mocked automatically
   // automock: false,

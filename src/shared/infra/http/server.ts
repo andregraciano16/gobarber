@@ -1,5 +1,6 @@
 import 'reflect-metadata';
 import 'dotenv/config';
+import '@config/timezone';
 
 import '@shared/container';
 import 'express-async-errors';

@@ -102,4 +102,16 @@ describe('ListProviderMonthAvailabilityService', () => {
         );
 
     });
+
+    it('should keep the last day available until it ends in the business time zone', async () => {
+        jest.useFakeTimers();
+        const lastDay = async () => (await listProviderMonthAvailability.execute({ providerId: 'user', year: 2020, month: 5 }))[30];
+
+        // 23h de 31/05 e 0h de 01/06 em São Paulo.
+        jest.setSystemTime(new Date('2020-06-01T02:00:00.000Z'));
+        expect(await lastDay()).toEqual({ day: 31, available: true });
+
+        jest.setSystemTime(new Date('2020-06-01T03:00:00.000Z'));
+        expect(await lastDay()).toEqual({ day: 31, available: false });
+    });
 })

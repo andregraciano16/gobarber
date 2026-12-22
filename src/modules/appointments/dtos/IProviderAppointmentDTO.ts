@@ -2,6 +2,8 @@
 export default interface IProviderAppointmentDTO {
     id: string;
     date: Date;
+    // "HH:mm" no fuso do negócio (APP_TIMEZONE).
+    time: string;
     user: {
         id: string;
         name: string;

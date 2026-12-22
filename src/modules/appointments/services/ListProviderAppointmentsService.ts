@@ -1,4 +1,5 @@
 import { injectable, inject } from 'tsyringe';
+import { format } from 'date-fns';
 
 import IProviderAppointmentDTO from '../dtos/IProviderAppointmentDTO';
 import providerAppointmentsCacheKey from '../utils/providerAppointmentsCacheKey';
@@ -39,6 +40,7 @@ class ListProviderAppointmentsService {
             providerAppointments = appointments.map(({ id, date, user }) => ({
                 id,
                 date,
+                time: format(date, 'HH:mm'),
                 user: user
                     ? { id: user.id, name: user.name, avatar_url: user.avatarUrl }
                     : null,

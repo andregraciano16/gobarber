@@ -15,6 +15,10 @@ let provider: User;
 
 describe('CreateAppointment', () => {
 
+    afterEach(() => {
+        jest.restoreAllMocks();
+    });
+
     beforeEach(async () => {
         fakeAppointmentRepository = new FakeAppointmentsRepository();
         fakeNotificationRepository = new FakeNotificationRepository();
@@ -191,7 +195,7 @@ describe('CreateAppointment', () => {
      });
 
      it('should not be able to create an appointment before 8am and after 5pm', async () => {
-        jest.spyOn(Date, 'now').mockImplementationOnce(() => {
+        jest.spyOn(Date, 'now').mockImplementation(() => {
             return new Date(2020, 4, 10, 12).getTime();
         });
  
@@ -212,6 +216,26 @@ describe('CreateAppointment', () => {
         ).rejects.toMatchObject({ message: "You can't create an appointments between 8am and 5pm" });
  
      });
+
+    it('should apply the opening hours and the notification in the business time zone', async () => {
+        jest.spyOn(Date, 'now').mockReturnValue(Date.parse('2020-05-10T15:00:00.000Z'));
+        const createNotification = jest.spyOn(fakeNotificationRepository, 'create');
+        const create = (date: string) =>
+            createAppointment.execute({ date: new Date(date), userId: 'user', providerId: provider.id });
+
+        await create('2020-05-11T11:00:00.000Z');
+        await create('2020-05-11T20:00:00.000Z');
+        for (const date of ['2020-05-11T10:00:00.000Z', '2020-05-11T21:00:00.000Z', '2020-05-12T00:00:00.000Z']) {
+            await expect(create(date)).rejects.toMatchObject({
+                message: "You can't create an appointments between 8am and 5pm",
+            });
+        }
+
+        expect(createNotification.mock.calls.map(([{ content }]) => content)).toEqual([
+            'Novo agendamento para dia 11/05/2020 às 08:00h',
+            'Novo agendamento para dia 11/05/2020 às 17:00h',
+        ]);
+    });
 
     it('should not create a notification nor invalidate cache if saving the appointment fails', async () => {
         jest.spyOn(Date, 'now').mockImplementationOnce(() => {
