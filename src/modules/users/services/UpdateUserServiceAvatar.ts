@@ -4,6 +4,7 @@ import User from '../infra/typeorm/entities/User';
 import AppError from '../../../shared/error/AppError';
 import IUserRepository from '../repositories/IUserRepository';
 import ISotrageProvider from '@shared/container/providers/StorageProvider/models/IStorageProvider';
+import ICacheProvider from '@shared/container/providers/CacheProvider/models/ICacheProvider';
 import IImageProvider from '@shared/container/providers/ImageProvider/models/IImageProvider';
 
 interface IRequest {
@@ -21,6 +22,8 @@ class UpdateUserServiceAvatar {
         private storageProvider: ISotrageProvider,
         @inject('ImageProvider')
         private imageProvider: IImageProvider,
+        @inject('CacheProvider')
+        private cacheProvider: ICacheProvider,
     ) {}
 
     public async execute({ userId, avatarFilename }: IRequest): Promise<User> {
@@ -60,6 +63,10 @@ class UpdateUserServiceAvatar {
         user.avatar = filename;
 
         await this.userRepository.save(user);
+
+        // Nome e foto aparecem na lista de prestadores e na agenda, que ficam em cache sem expirar.
+        await this.cacheProvider.invalidatePrefix('providers-list');
+        await this.cacheProvider.invalidatePrefix('provider-appointments');
 
         return user;
     }
