@@ -6,9 +6,6 @@ import DiskStorageProvider from './StorageProvider/implementations/DiskStoragePr
 import IImageProvider from './ImageProvider/models/IImageProvider';
 import SharpImageProvider from './ImageProvider/implementations/SharpImageProvider';
 
-import IMailProvider from './MailProvider/models/IMailProvider';
-import EtherealMailProvider from './MailProvider/implementations/EtherealMailProvider';
-
 import IMailTemplateProvider from './MailTemplateProvider/models/IMailTemplateProvider';
 import HandlebarsMailTemplateProvider from './MailTemplateProvider/implementations/HandlebarsMailTemplateProvider';
 
@@ -16,6 +13,7 @@ import IAttemptLimiterProvider from './AttemptLimiterProvider/models/IAttemptLim
 import RedisAttemptLimiterProvider from './AttemptLimiterProvider/implementations/RedisAttemptLimiterProvider';
 
 import './CacheProvider';
+import './MailProvider';
 
 container.registerSingleton<IAttemptLimiterProvider> (
     'AttemptLimiterProvider',
@@ -35,10 +33,5 @@ container.registerSingleton<IImageProvider> (
 container.registerInstance<IMailTemplateProvider> (
     'MailTemplateProvider',
     new HandlebarsMailTemplateProvider(),
-);
-
-container.registerInstance<IMailProvider> (
-    'MailProvider',
-    container.resolve(EtherealMailProvider),
 );
 

@@ -8,8 +8,8 @@
 
 **RNF**
 
-- Utilizar MailTrap para testar envios em ambiente de dev.
-- Utilizar Amazon SES para envios em produção.
+- Utilizar o Ethereal para testar envios em ambiente de dev.
+- Utilizar um serviço SMTP, à escolha, para envios em produção.
 - O envio de e-mails deve acontecer em segundo plano (background job).
 
 **RN**
@@ -111,13 +111,41 @@ Para usar outro banco (por exemplo, um banco descartável de testes), sobrescrev
 | Variável | Descrição | Padrão |
 | --- | --- | --- |
 | `APP_SECRET` | Segredo do JWT (obrigatória) | - |
-| `APP_WEB_URL` / `APP_API_URL` | URLs do front e da API (links de e-mail e avatar) | - |
+| `APP_WEB_URL` / `APP_API_URL` | URLs do front e da API (links de e-mail e avatar). A do front é obrigatória com `MAIL_DRIVER=smtp` | - |
 | `APP_TIMEZONE` | Fuso horário do negócio: nome IANA, com a grafia exata (valor inválido impede a API de subir). Veja [Fuso horário](#fuso-horário) | `America/Sao_Paulo` |
+| `MAIL_DRIVER` | `ethereal` (teste, nada é entregue) ou `smtp` (envio real). Obrigatória com `NODE_ENV=production` ou com `SMTP_HOST`, `SMTP_USER` ou `SMTP_PASS` preenchida. Veja [E-mail](#e-mail) | `ethereal` |
+| `SMTP_HOST` / `SMTP_USER` / `SMTP_PASS` | Servidor e credenciais (obrigatórias com `smtp`; a API não sobe sem elas) | - |
+| `SMTP_PORT` | `465` usa TLS direto; qualquer outra exige STARTTLS | `587` |
+| `MAIL_FROM_EMAIL` / `MAIL_FROM_NAME` | Remetente (o e-mail é obrigatório com `smtp`) | - / `Equipe GoBarber` |
 | `DB_HOST` / `DB_PORT` | Postgres | `127.0.0.1` / `5432` |
 | `DB_USER` / `DB_PASS` / `DB_NAME` | Credenciais e banco (obrigatórias; a API não sobe sem elas) | - |
 | `REDIS_HOST` / `REDIS_PORT` / `REDIS_PASS` | Redis (cache e rate limit) | - / `6379` / vazio |
 | `RATE_LIMIT_ENABLED` | `true` ativa o limitador global (5 requisições a cada 5 s por IP) | `false` |
 | `TRUST_PROXY_HOPS` | Quantos proxies confiáveis ficam na frente da API (inteiro de 0 a 99; valor inválido impede a API de subir) | `0` |
+
+## E-mail
+
+**Desenvolvimento:** com `MAIL_DRIVER` vazio ou `ethereal`, nada chega ao destinatário. A mensagem vai para uma caixa de teste em ethereal.email, e o log mostra o endereço para vê-la (`Review URL`). Não use em produção: quem lê o log abre o link de redefinição de senha.
+
+**Produção:** use qualquer serviço que ofereça SMTP com usuário e senha.
+
+```
+NODE_ENV=production
+MAIL_DRIVER=smtp
+SMTP_HOST=smtp.example.com
+SMTP_PORT=587
+SMTP_USER=usuario
+SMTP_PASS='senha'
+MAIL_FROM_EMAIL=nao-responda@example.com
+APP_WEB_URL=https://www.example.com
+```
+
+- Confirme antes, no serviço escolhido, o domínio ou o endereço de `MAIL_FROM_EMAIL`; sem isso ele costuma recusar o envio ou a mensagem cai no spam.
+- Defina `NODE_ENV=production` no servidor: com ela, a API não sobe se `MAIL_DRIVER` for esquecida.
+- `APP_WEB_URL` precisa ser o endereço público do web, em https: é ele que vai no link do e-mail. Com `http` fora da rede local, a API sobe com um aviso.
+- A conexão é sempre criptografada e o certificado do servidor é validado; não há opção para desligar.
+- Ao subir, a API testa a conexão e o login em segundo plano e registra o resultado, o que não garante a entrega. Uma falha não a impede de funcionar.
+- Não há nova tentativa automática: se o envio falhar, a resposta continua 204, o log registra só os códigos do erro e o usuário precisa pedir outro link.
 
 ## Fuso horário
 

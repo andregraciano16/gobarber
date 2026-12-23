@@ -7,4 +7,8 @@ export default class FakeMailProvider implements IMailProvider {
     public async sendMail(message: ISendMailDTO): Promise<void> {
         this.messages.push(message);
     }
+
+    public async checkDelivery(): Promise<void> {
+        return undefined;
+    }
 }

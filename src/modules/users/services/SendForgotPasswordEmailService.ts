@@ -4,6 +4,7 @@ import path from 'path';
 import IUserRepository from '../repositories/IUserRepository';
 import IUserTokenRepository from '../repositories/IUserTokenRepository';
 import IMailProvider from '@shared/container/providers/MailProvider/models/IMailProvider';
+import describeMailError from '@shared/container/providers/MailProvider/utils/describeMailError';
 import IAttemptLimiterProvider from '@shared/container/providers/AttemptLimiterProvider/models/IAttemptLimiterProvider';
 import TooManyAttemptsError from '@shared/error/TooManyAttemptsError';
 import { forgotByEmail, forgotByIp } from '../utils/attempts';
@@ -63,21 +64,21 @@ class SendForgotPasswordEmailService {
         // e inexistente (enumeração de usuários). Falhas são apenas logadas.
         this.mailProvider
             .sendMail({
+            // Sem o nome do cadastro, no destinatário e no texto: qualquer um pode criar uma conta com o
+            // e-mail de outra pessoa e escrever no nome um golpe, que sairia no nosso e-mail.
             to: {
-                name: user.name,
                 email: user.email,
             },
             subject: '[GoBarber] Recuperação de senha',
             templateData: {
             file: forgotPasswordTemplate,
             variables: {
-                name: user.name,
-                link: `${process.env.APP_WEB_URL}/reset-password?token=${token}`,
+                link: `${process.env.APP_WEB_URL?.replace(/\/+$/, '')}/reset-password?token=${token}`,
             },
         },
         })
             .catch(err => {
-                console.error('Failed to send forgot password email', err);
+                console.error('Failed to send forgot password email:', describeMailError(err));
             });
     }
 }

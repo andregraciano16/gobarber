@@ -1,7 +1,7 @@
 import IParseMailTempplateDTO from '@shared/container/providers/MailTemplateProvider/dtos/IParseEmailTemplateDTO';
 
 interface IMailContact {
-    name: string;
+    name?: string;
     email: string;
 }
 

@@ -29,4 +29,10 @@ describe('data-source', () => {
             extra: { options: '-c statement_timeout=5000 -c timezone=UTC -c timezone=America/Sao_Paulo' },
         });
     });
+
+    it('should load whatever the e-mail configuration is', async () => {
+        Object.assign(process.env, { MAIL_DRIVER: 'invalid', SMTP_PORT: 'invalid' });
+
+        await expect(connectionOptions()).resolves.toMatchObject({ type: 'postgres' });
+    });
 });
