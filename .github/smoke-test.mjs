@@ -1,0 +1,54 @@
+// Sobe a API compilada e testa cadastro, login e uma rota autenticada.
+// Não chame /password/forgot aqui: o driver de e-mail padrão (ethereal) sai para a internet.
+import { spawn } from 'node:child_process';
+import { setTimeout as sleep } from 'node:timers/promises';
+
+const url = 'http://127.0.0.1:3333';
+const request = (path, options = {}) =>
+    fetch(url + path, { ...options, signal: AbortSignal.timeout(10_000) });
+const post = body => ({
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+});
+
+async function expectOk(path, options) {
+    const response = await request(path, options);
+    const body = await response.text();
+    console.log(`${options.method || 'GET'} ${path} -> ${response.status}`);
+    if (response.status !== 200) {
+        throw new Error(`Esperava 200 em ${path}, veio ${response.status}: ${body}`);
+    }
+    return JSON.parse(body);
+}
+
+// A porta é fixa: se algo já responde nela, o teste não seria da API que vamos subir.
+if (await request('/').then(() => true, () => false)) {
+    console.error('A porta 3333 já está em uso');
+    process.exit(1);
+}
+
+let log = '';
+const api = spawn(process.execPath, ['dist/shared/infra/http/server.js']);
+api.stdout.on('data', data => (log += data));
+api.stderr.on('data', data => (log += data));
+
+try {
+    const limit = Date.now() + 30_000;
+    while (!(await request('/providers').then(() => true, () => false))) {
+        if (api.exitCode !== null) throw new Error('A API encerrou antes de responder');
+        if (Date.now() > limit) throw new Error('A API não respondeu em 30 s');
+        await sleep(500);
+    }
+
+    const user = { name: 'Teste CI', email: 'ci@example.com', password: 'senha-do-ci' };
+    await expectOk('/users', post(user));
+    const { token } = await expectOk('/sessions', post({ email: user.email, password: user.password }));
+    await expectOk('/providers', { headers: { Authorization: `Bearer ${token}` } });
+} catch (error) {
+    console.error(error);
+    console.error(`--- Log da API ---\n${log}`);
+    process.exitCode = 1;
+} finally {
+    api.kill();
+}

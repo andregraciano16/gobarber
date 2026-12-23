@@ -1,0 +1,137 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [master]
+
+permissions:
+  contents: read
+
+# Um push novo cancela a execução anterior do mesmo PR; no master cada execução vai até o fim.
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  verificar:
+    name: Verificar
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Baixar o código
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Configurar o Node
+        uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: yarn
+
+      - name: Instalar dependências
+        id: deps
+        run: yarn install --frozen-lockfile
+
+      # A condição dos passos seguintes faz todos rodarem mesmo que um anterior falhe.
+      - name: Checar tipos
+        if: ${{ !cancelled() && steps.deps.outcome == 'success' }}
+        run: npx tsc --noEmit
+
+      - name: Lint
+        if: ${{ !cancelled() && steps.deps.outcome == 'success' }}
+        run: yarn lint
+
+      - name: Testes
+        if: ${{ !cancelled() && steps.deps.outcome == 'success' }}
+        run: yarn jest --coverage=false
+
+      - name: Build
+        id: build
+        if: ${{ !cancelled() && steps.deps.outcome == 'success' }}
+        run: yarn build
+
+      - name: Conferir o template de e-mail no build
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: test -f dist/modules/users/views/forgot_password.hbs
+
+  integracao:
+    name: Integração
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_DB: gobarber_ci
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        # -h força TCP: na inicialização o Postgres responde pelo socket antes de estar pronto.
+        options: >-
+          --health-cmd "pg_isready -h 127.0.0.1 -U postgres -d gobarber_ci"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    # Valores descartáveis, válidos só dentro desta execução.
+    env:
+      APP_SECRET: segredo-descartavel-do-ci
+      APP_WEB_URL: http://localhost:3000
+      APP_API_URL: http://localhost:3333
+      APP_TIMEZONE: America/Sao_Paulo
+      DB_HOST: 127.0.0.1
+      DB_PORT: 5432
+      DB_USER: postgres
+      DB_PASS: postgres
+      DB_NAME: gobarber_ci
+      REDIS_HOST: 127.0.0.1
+      REDIS_PORT: 6379
+    steps:
+      - name: Baixar o código
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Configurar o Node
+        uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: yarn
+
+      - name: Instalar dependências
+        id: deps
+        run: yarn install --frozen-lockfile
+
+      - name: Rodar as migrations num banco vazio
+        id: migracoes
+        if: ${{ !cancelled() && steps.deps.outcome == 'success' }}
+        run: yarn migration:run
+
+      # O teste se pula sozinho sem TEST_REDIS_URL, e o Jest não falha por isso.
+      - name: Testar o limite de tentativas com Redis real
+        if: ${{ !cancelled() && steps.deps.outcome == 'success' }}
+        env:
+          TEST_REDIS_URL: redis://127.0.0.1:6379
+        run: |
+          yarn jest attemptScript --coverage=false --json --outputFile="$RUNNER_TEMP/redis.json"
+          node -e 'const r = require(process.argv[1]); if (!r.numPassedTests || r.numPendingTests) { console.error("O teste com Redis foi pulado"); process.exit(1); }' "$RUNNER_TEMP/redis.json"
+
+      - name: Build
+        id: build
+        if: ${{ !cancelled() && steps.deps.outcome == 'success' }}
+        run: yarn build
+
+      - name: Subir a API e testar por HTTP
+        if: ${{ !cancelled() && steps.migracoes.outcome == 'success' && steps.build.outcome == 'success' }}
+        run: node .github/smoke-test.mjs

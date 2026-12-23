@@ -88,6 +88,15 @@
 4. Rode as migrations: `yarn migration:run`.
 5. Suba a API: `yarn dev:server` (ou `yarn build && yarn start`).
 
+## Verificação automática (CI)
+
+A cada pull request (e a cada push no `master`), o GitHub Actions roda, em dois jobs:
+
+- **Verificar:** checagem de tipos, lint, testes e build.
+- **Integração:** migrations num banco vazio, o teste do limite de tentativas com Redis real e a API compilada respondendo a cadastro, login e listagem de prestadores.
+
+O resultado vermelho avisa que algo falhou, mas não bloqueia o merge.
+
 ## Migrations (TypeORM 0.3)
 
 O DataSource fica em `src/shared/infra/typeorm/data-source.ts`; os scripts abaixo já passam `-d` para o CLI.
