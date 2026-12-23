@@ -8,6 +8,7 @@ import initializeDataSource from '../typeorm';
 
 import express, { Request, Response, NextFunction } from 'express';
 import cors from 'cors';
+import { container } from 'tsyringe';
 import { MulterError } from 'multer';
 
 import {errors} from 'celebrate';
@@ -16,6 +17,7 @@ import routes from './routes';
 import uploadConfig from '../../../config/upload';
 import proxyConfig from '../../../config/proxy';
 import AppError from '../../error/AppError';
+import IMailProvider from '../../container/providers/MailProvider/models/IMailProvider';
 import createRateLimiter from './middlewares/rateLimiter';
 import createIgnoredProxyWarning from './middlewares/warnIgnoredProxy';
 
@@ -73,7 +75,11 @@ app.use(
 
 initializeDataSource()
     .then(() => {
-        app.listen(3333, () => console.log(' Server started on port 3333!'));
+        app.listen(3333, () => {
+            console.log(' Server started on port 3333!');
+            // Em segundo plano: a API já está atendendo.
+            container.resolve<IMailProvider>('MailProvider').checkDelivery();
+        });
     })
     .catch(err => {
         console.error('Failed to initialize the database connection', err);

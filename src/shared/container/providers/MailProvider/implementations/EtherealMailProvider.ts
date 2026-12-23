@@ -39,10 +39,17 @@ export default class EtherealMailProvider implements IMailProvider {
         return this.client;
     }
 
+    public async checkDelivery(): Promise<void> {
+        console.warn(
+            'MAIL_DRIVER is ethereal: NO EMAIL WILL BE DELIVERED. Messages go to a test inbox at ethereal.email. '
+            + 'Set MAIL_DRIVER=smtp to deliver them.',
+        );
+    }
+
     public async sendMail({to, from, subject, templateData}: ISendMailDTO): Promise<void> {
         const message = await (await this.getClient()).sendMail({
             from: {
-                name: from?.email    || 'Equipe GoBarber',
+                name: from?.name     || 'Equipe GoBarber',
                 address: from?.email || 'equipe@gobarber.com.br',
             },
             to: {

@@ -57,7 +57,7 @@ describe('SendForgotPasswordEmail', () => {
         await sendForgotPasswordEmail.execute({ email: 'JohnDoe@Exemple.com', ip });
 
         expect(sendMail).toHaveBeenCalledWith(
-            expect.objectContaining({ to: { name: 'John Doe', email: 'johndoe@exemple.com' } }),
+            expect.objectContaining({ to: { email: 'johndoe@exemple.com' } }),
         );
     });
 
@@ -113,6 +113,28 @@ describe('SendForgotPasswordEmail', () => {
         await new Promise(resolve => setImmediate(resolve));
 
         expect(consoleError).toHaveBeenCalled();
+        consoleError.mockRestore();
+    });
+
+    it('should log a delivery failure without the email, the link nor the server response', async () => {
+        const consoleError = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+        const response = '550 <johndoe@exemple.com> refused: http://localhost/reset-password?token=t0ken';
+        jest.spyOn(fakeMailProvider, 'sendMail').mockRejectedValueOnce(Object.assign(new Error(response), {
+            code: 'EENVELOPE',
+            responseCode: 550,
+            command: 'RCPT TO',
+            response,
+            rejected: ['johndoe@exemple.com'],
+        }));
+        await fakeUserRepository.create({ name: 'John Doe', email: 'johndoe@exemple.com', password: '123456' });
+
+        await sendForgotPasswordEmail.execute({ email: 'johndoe@exemple.com', ip });
+        await new Promise(resolve => setImmediate(resolve));
+
+        expect(consoleError.mock.calls).toEqual([[
+            'Failed to send forgot password email:',
+            'name=Error code=EENVELOPE responseCode=550 command=RCPT TO',
+        ]]);
         consoleError.mockRestore();
     });
 

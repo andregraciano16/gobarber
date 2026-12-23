@@ -6,6 +6,7 @@
   "scripts": {
     "prebuild": "node -e \"require('fs').rmSync('dist',{recursive:true,force:true})\"",
     "build": "tsc && tsc-alias",
+    "postbuild": "node -e \"const fs=require('fs');for(const file of fs.readdirSync('src',{recursive:true}))if(file.endsWith('.hbs'))fs.cpSync('src/'+file,'dist/'+file)\"",
     "start": "node dist/shared/infra/http/server.js",
     "dev:server": "node --watch-path=./src -r ts-node/register/transpile-only -r tsconfig-paths/register src/shared/infra/http/server.ts",
     "typeorm": "node -r ts-node/register/transpile-only -r tsconfig-paths/register ./node_modules/typeorm/cli.js",
