@@ -19,6 +19,8 @@ const attemptLimits = {
     oldPasswordByUser: { points: 5, duration: 15 * MINUTE, blockDuration: 15 * MINUTE },
     forgotByEmail: { points: 3, duration: HOUR },
     forgotByIp: { points: 10, duration: HOUR },
+    signupByIp: { points: 20, duration: HOUR },
+    emailChangeByIp: { points: 20, duration: HOUR },
 };
 
 export type AttemptRule = keyof typeof attemptLimits;

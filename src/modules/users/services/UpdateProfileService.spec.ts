@@ -861,6 +861,100 @@ describe('UpdateProfile', () => {
             expect(user.name).toBe('John Trê');
             expect(reserve).not.toHaveBeenCalled();
         });
+
+        describe('email changes', () => {
+            const emailBlocked = { ...blocked, retryAfter: 60 * 60 };
+
+            const changeEmail = (email: string, oldPassword = '123456', from = ip) =>
+                updateProfile.execute({ userId, ip: from, name: 'John Doe', email, oldPassword });
+
+            const exhaust = async () => {
+                for (let index = 0; index < 20; index += 1) {
+                    await changeEmail(`new${index}@exemple.com`);
+                }
+            };
+
+            afterEach(() => {
+                jest.useRealTimers();
+            });
+
+            beforeEach(async () => {
+                jest.useFakeTimers({ now: new Date('2020-05-10T12:00:00Z'), doNotFake: ['nextTick', 'setImmediate'] });
+                await fakeUserRepository.create({
+                    name: 'Jane Doe',
+                    email: 'janedoe@exemple.com',
+                    password: '123456',
+                });
+            });
+
+            it('shold refuse the 21st change of the IP until the end of the window', async () => {
+                await exhaust();
+
+                await expect(changeEmail('last@exemple.com')).rejects.toMatchObject(emailBlocked);
+                await expect(changeEmail('last@exemple.com', '123456', '203.0.113.2')).resolves.toBeDefined();
+
+                jest.setSystemTime(Date.now() + 60 * 60 * 1000);
+                await expect(changeEmail('after@exemple.com')).resolves.toBeDefined();
+            });
+
+            it('shold count changes refused for an email already in use', async () => {
+                for (let index = 0; index < 20; index += 1) {
+                    await expect(changeEmail('janedoe@exemple.com'))
+                        .rejects.toMatchObject({ message: 'Email already in use', statusCode: 400 });
+                }
+
+                await expect(changeEmail('free@exemple.com')).rejects.toMatchObject(emailBlocked);
+            });
+
+            it('shold answer the same for existing and unknown emails, saving nothing, when blocked', async () => {
+                await exhaust();
+                const findByEmail = jest.spyOn(fakeUserRepository, 'findByEmail');
+                const update = jest.spyOn(fakeUserRepository, 'update');
+
+                const existing = await changeEmail('janedoe@exemple.com').catch(err => err);
+                const unknown = await changeEmail('unknown@exemple.com').catch(err => err);
+
+                expect(existing).toMatchObject(emailBlocked);
+                expect({ ...unknown }).toEqual({ ...existing });
+                expect(findByEmail).not.toHaveBeenCalled();
+                expect(update).not.toHaveBeenCalled();
+            });
+
+            it('shold not count changes of name, password or email case', async () => {
+                const hit = jest.spyOn(fakeAttemptLimiter, 'hit');
+
+                await updateProfile.execute({ userId, ip, name: 'John Trê', email: 'johndoe@exemple.com' });
+                await changePassword('123456');
+                await updateProfile.execute({ userId, ip, name: 'John Doe', email: 'JohnDoe@exemple.com' });
+
+                expect(hit).not.toHaveBeenCalled();
+            });
+
+            it('shold not count a wrong old password in this limit', async () => {
+                const hit = jest.spyOn(fakeAttemptLimiter, 'hit');
+
+                await expect(changeEmail('janedoe@exemple.com', 'wrong'))
+                    .rejects.toMatchObject({ message: 'Old password does not match' });
+
+                expect(hit).not.toHaveBeenCalled();
+            });
+
+            it('shold still change the name and the password when blocked', async () => {
+                await exhaust();
+
+                const { user, token } = await updateProfile.execute({
+                    userId,
+                    ip,
+                    name: 'John Trê',
+                    email: 'new19@exemple.com',
+                    oldPassword: '123456',
+                    password: '123123',
+                });
+
+                expect(user.name).toBe('John Trê');
+                expect(token).toBeDefined();
+            });
+        });
     });
 
 });

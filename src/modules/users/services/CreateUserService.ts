@@ -6,12 +6,15 @@ import EmailAlreadyInUseError from '../errors/EmailAlreadyInUseError';
 import IUserRepository from '../repositories/IUserRepository';
 import IHashPovider from '../providers/HashProvider/models/IHashProvider';
 import ICacheProvider from '@shared/container/providers/CacheProvider/models/ICacheProvider';
+import IAttemptLimiterProvider from '@shared/container/providers/AttemptLimiterProvider/models/IAttemptLimiterProvider';
+import { signupByIp } from '../utils/attempts';
 
 
 interface IRequest {
     name: string;
     email: string;
     password: string;
+    ip: string | undefined;
 }
 
 @injectable()
@@ -26,9 +29,15 @@ class CreateUserService {
 
         @inject('CacheProvider')
         private cacheProvider: ICacheProvider,
+
+        @inject('AttemptLimiterProvider')
+        private attemptLimiter: IAttemptLimiterProvider,
     ) {}
 
-    public async execute({ name, email, password }: IRequest): Promise<User> {
+    public async execute({ name, email, password, ip }: IRequest): Promise<User> {
+        // Antes da consulta e do hash, e também para e-mail repetido: freia a criação de contas em
+        // massa e o teste de listas de e-mails.
+        await this.attemptLimiter.hit(signupByIp(ip));
 
         const checkUserExists = await this.userRepository.findByEmail(email);
 
