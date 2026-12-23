@@ -1,8 +1,11 @@
 import FakeAppointmentsRepository from '../repositories/fakes/FakeAppointmentsRepository';
 import FakeNotificationRepository from '@modules/notifications/repositories/fakes/FakeNotificationRepository';
 import CreateAppointmentService from './CreateAppointmentService';
+import providerAppointmentsCacheKey from '../utils/providerAppointmentsCacheKey';
 import AppError from '@shared/error/AppError';
 import FakeCacheProvider from '@shared/container/providers/CacheProvider/fakes/FakeRedisCacheProvider';
+import FakeRedisClient from '@shared/container/providers/CacheProvider/fakes/FakeRedisClient';
+import RedisCacheProvider from '@shared/container/providers/CacheProvider/implementations/RedisCacheProvider';
 import FakeUsersRepository from '@modules/users/repositories/fakes/FakeUsersRepository';
 import User from '@modules/users/infra/typeorm/entities/User';
 
@@ -258,6 +261,27 @@ describe('CreateAppointment', () => {
         expect(invalidate).not.toHaveBeenCalled();
     });
 
+    it('should invalidate the cached agenda even if the notification fails', async () => {
+        jest.spyOn(Date, 'now').mockImplementationOnce(() => {
+            return new Date(2020, 4, 10, 12).getTime();
+        });
+        const failure = new Error('mongo down');
+        jest.spyOn(fakeNotificationRepository, 'create').mockRejectedValueOnce(failure);
+        const invalidate = jest.spyOn(fakeCacheProvider, 'invalidate');
+
+        await expect(
+            createAppointment.execute({
+                date: new Date(2020, 4, 10, 13),
+                userId: 'user',
+                providerId: provider.id,
+            }),
+        ).rejects.toBe(failure);
+
+        expect(invalidate).toHaveBeenCalledWith(
+            providerAppointmentsCacheKey(provider.id, { year: 2020, month: 5, day: 10 }),
+        );
+    });
+
     it('should not be able to create an appointment with a non-existing provider', async () => {
         jest.spyOn(Date, 'now').mockImplementationOnce(() => {
             return new Date(2020, 4, 10, 12).getTime();
@@ -281,6 +305,27 @@ describe('CreateAppointment', () => {
         expect(createAppointmentSpy).not.toHaveBeenCalled();
         expect(createNotification).not.toHaveBeenCalled();
         expect(invalidate).not.toHaveBeenCalled();
+    });
+
+    it('should create the appointment with Redis down', async () => {
+        jest.spyOn(Date, 'now').mockReturnValue(new Date(2020, 4, 10, 12).getTime());
+        jest.spyOn(console, 'error').mockImplementation(() => undefined);
+        const client = new FakeRedisClient();
+        const service = new CreateAppointmentService(
+            fakeAppointmentRepository,
+            fakeNotificationRepository,
+            new RedisCacheProvider(client.asRedis()),
+            fakeUsersRepository,
+        );
+        client.disconnect();
+
+        const appointment = await service.execute({
+            date: new Date(2020, 4, 10, 13),
+            userId: 'user',
+            providerId: provider.id,
+        });
+
+        expect(await fakeAppointmentRepository.findByDate(new Date(2020, 4, 10, 13), provider.id)).toBe(appointment);
     });
 
 })

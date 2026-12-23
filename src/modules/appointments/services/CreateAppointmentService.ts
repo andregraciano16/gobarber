@@ -70,13 +70,7 @@ class CreateAppointmentService {
             date: appointmentDate,
         });
 
-        const dateFormatted = format(appointmentDate, "dd/MM/yyyy 'às' HH:mm'h'");
-
-        await this.notificationRepository.create({
-            recipient_id: providerId,
-            content: `Novo agendamento para dia ${dateFormatted}` 
-        });
-
+        // Antes da notificação: se ela falhar, a agenda em cache não fica antiga.
         await this.cacheProvider.invalidate(
             providerAppointmentsCacheKey(providerId, {
                 year: getYear(appointmentDate),
@@ -84,6 +78,13 @@ class CreateAppointmentService {
                 day: getDate(appointmentDate),
             }),
         );
+
+        const dateFormatted = format(appointmentDate, "dd/MM/yyyy 'às' HH:mm'h'");
+
+        await this.notificationRepository.create({
+            recipient_id: providerId,
+            content: `Novo agendamento para dia ${dateFormatted}` 
+        });
 
         return appointment;
     }

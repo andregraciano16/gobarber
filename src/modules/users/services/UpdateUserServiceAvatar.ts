@@ -71,7 +71,7 @@ class UpdateUserServiceAvatar {
             );
         }
 
-        // Nome e foto aparecem na lista de prestadores e na agenda, que ficam em cache sem expirar.
+        // Nome e foto aparecem na lista de prestadores e na agenda, que ficam em cache.
         await this.cacheProvider.invalidatePrefix('providers-list');
         await this.cacheProvider.invalidatePrefix('provider-appointments');
 

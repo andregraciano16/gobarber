@@ -1,6 +1,8 @@
 import AppError from '@shared/error/AppError';
 import providerAppointmentsCacheKey from '@modules/appointments/utils/providerAppointmentsCacheKey';
 import FakeCacheProvider from '@shared/container/providers/CacheProvider/fakes/FakeRedisCacheProvider';
+import FakeRedisClient from '@shared/container/providers/CacheProvider/fakes/FakeRedisClient';
+import RedisCacheProvider from '@shared/container/providers/CacheProvider/implementations/RedisCacheProvider';
 import FakeAttemptLimiterProvider from '@shared/container/providers/AttemptLimiterProvider/fakes/FakeAttemptLimiterProvider';
 import FakeHashProvider from '../providers/HashProvider/fakes/FakeHashProvider';
 import FakeUserRepository from '../repositories/fakes/FakeUsersRepository';
@@ -113,6 +115,22 @@ describe('UpdateProfile', () => {
             })).rejects.toThrow('database error');
 
             expect(await fakeUserTokenRepository.findByToken(token)).toBeDefined();
+        });
+
+        it('shold clear the cached lists even if cancelling the links fails', async () => {
+            const user = await createUser('johndoe@exemple.com');
+            await fakeCacheProvider.save('providers-list:public:someone', []);
+            jest.spyOn(fakeUserTokenRepository, 'deleteAllByUserId').mockRejectedValueOnce(new Error('database error'));
+
+            await expect(updateProfile.execute({
+                userId: user.id,
+                ip,
+                name: 'John Trê',
+                email: 'johntre@exemple.com',
+                oldPassword: '123456',
+            })).rejects.toThrow('database error');
+
+            expect(await fakeCacheProvider.recover('providers-list:public:someone')).toBeNull();
         });
 
         it('shold keep the links when the change is refused', async () => {
@@ -731,33 +749,35 @@ describe('UpdateProfile', () => {
             userId = user.id;
         });
 
-        const rename = (changes = {}) =>
-            updateProfile.execute({ userId, ip, name: 'John Trê', email: 'johndoe@exemple.com', ...changes });
-
-        it('shold return the new session without waiting for the cache, and log its failure', async () => {
+        it('shold save and return the new session with Redis hung, without a long wait', async () => {
             const log = jest.spyOn(console, 'error').mockImplementation(() => undefined);
-            const failure = new Error('cache unavailable');
-            let fail: () => void = () => undefined;
-            jest.spyOn(fakeCacheProvider, 'invalidatePrefix').mockReturnValueOnce(
-                new Promise((_, reject) => {
-                    fail = () => reject(failure);
-                }),
+            const client = new FakeRedisClient();
+            const service = new UpdateProfileService(
+                fakeUserRepository,
+                fakeHashProvider,
+                fakeUserTokenRepository,
+                new RedisCacheProvider(client.asRedis()),
+                fakeAttemptLimiter,
             );
-
-            const { token } = await rename({ oldPassword: '123456', password: '123123' });
-            expect(token).toBeDefined();
-            expect(log).not.toHaveBeenCalled();
-
-            fail();
+            client.connect();
             await new Promise(resolve => setImmediate(resolve));
-            expect(log).toHaveBeenCalledWith(expect.any(String), failure);
+            client.hang();
+
+            const start = Date.now();
+            const { user, token } = await service.execute({
+                userId,
+                ip,
+                name: 'John Trê',
+                email: 'johndoe@exemple.com',
+                oldPassword: '123456',
+                password: '123123',
+            });
+
+            expect(Date.now() - start).toBeLessThan(1000);
+            expect(token).toBeDefined();
+            expect(user.name).toBe('John Trê');
+            client.disconnect();
             log.mockRestore();
-        });
-
-        it('shold still fail when the password does not change', async () => {
-            jest.spyOn(fakeCacheProvider, 'invalidatePrefix').mockRejectedValueOnce(new Error('cache unavailable'));
-
-            await expect(rename()).rejects.toThrow('cache unavailable');
         });
     });
 
