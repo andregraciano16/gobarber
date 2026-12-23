@@ -37,3 +37,11 @@ export function forgotByEmail(email: string): IAttempt {
 export function forgotByIp(ip: string | undefined): IAttempt {
     return { rule: 'forgotByIp', key: normalizeIp(ip) };
 }
+
+export function signupByIp(ip: string | undefined): IAttempt {
+    return { rule: 'signupByIp', key: normalizeIp(ip) };
+}
+
+export function emailChangeByIp(ip: string | undefined): IAttempt {
+    return { rule: 'emailChangeByIp', key: normalizeIp(ip) };
+}

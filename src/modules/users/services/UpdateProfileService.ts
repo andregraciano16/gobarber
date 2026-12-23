@@ -5,7 +5,7 @@ import AppError from '../../../shared/error/AppError';
 import EmailAlreadyInUseError from '../errors/EmailAlreadyInUseError';
 import IUpdateUserDTO from '../dtos/IUpdateUserDTO';
 import normalizeEmail from '../utils/normalizeEmail';
-import { oldPasswordByUser, passwordByIp } from '../utils/attempts';
+import { emailChangeByIp, oldPasswordByUser, passwordByIp } from '../utils/attempts';
 import { createSessionToken } from '../utils/sessionToken';
 import IUserRepository from '../repositories/IUserRepository';
 import IUserTokenRepository from '../repositories/IUserTokenRepository';
@@ -66,6 +66,10 @@ class UpdateProfileService {
         }
 
         if (emailChanged) {
+            // Antes da consulta, e também para e-mail em uso: como no cadastro, a resposta revela se o
+            // e-mail existe. Depois da senha, que tem o próprio limite para os erros.
+            await this.attemptLimiter.hit(emailChangeByIp(ip));
+
             const userWithUpdateEmail = await this.userRepository.findByEmail(email);
 
             if (userWithUpdateEmail && userWithUpdateEmail.id !== user.id) {

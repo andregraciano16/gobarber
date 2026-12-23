@@ -14,6 +14,7 @@ export default class UsersController {
             name,
             email,
             password,
+            ip: request.ip,
         });
 
         return response.json(instanceToInstance(user));

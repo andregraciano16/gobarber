@@ -29,6 +29,7 @@
 
 **RN**
 
+- O nome tem no máximo 100 caracteres, no cadastro e no perfil.
 - O usuário não pode alterar seu e-mail para um e-mail já utilizado.
 - E-mails não diferenciam maiúsculas de minúsculas (são gravados em minúsculas) no cadastro, no login, na recuperação de senha e no perfil; mudar só a caixa do próprio e-mail não exige a senha.
 - Para alterar seu e-mail, o usuário deve informar sua senha atual.
@@ -173,7 +174,7 @@ O nome precisa existir também no Postgres: prefira `Região/Cidade`, porque a i
 2. Registros antigos não são convertidos: um link de redefinição de senha pedido antes da publicação pode valer até cerca de 5h em vez de 2h.
 3. Se voltar a API para uma versão anterior, ou trocar `APP_TIMEZONE`, apague as chaves `provider-appointments:*` do Redis: a agenda em cache não expira e a antiga não teria os agendamentos novos.
 
-## Limite de tentativas de senha
+## Limite de tentativas
 
 Sempre ligado, independente de `RATE_LIMIT_ENABLED`. Os números ficam em `src/config/attemptLimits.ts`.
 
@@ -185,11 +186,16 @@ Sempre ligado, independente de `RATE_LIMIT_ENABLED`. Os números ficam em `src/c
 | Senha atual do perfil | usuário | 5 falhas em 15 min | 15 min | sim |
 | Recuperação de senha | e-mail | 3 pedidos em 1 h | responde 204, mas não envia e-mail | - |
 | Recuperação de senha | IP | 10 pedidos em 1 h | até o fim da janela | - |
+| Cadastro (`POST /users`) | IP | 20 pedidos em 1 h | até o fim da janela | - |
+| Troca de e-mail (`PUT /profile`) | IP | 20 pedidos em 1 h | até o fim da janela | - |
 
 - O bloqueio responde 429 com o cabeçalho `Retry-After` e o corpo `{"status":"error","message":"Too many attempts","retryAfter":<segundos>}`, mesmo com a senha certa. Tentar durante o bloqueio não o prolonga.
 - Redefinir ou trocar a senha libera a conta (login em qualquer IP e senha atual do perfil); o limite por IP continua valendo.
 - Todo pedido de recuperação conta para o IP, inclusive os que já passaram do limite do e-mail.
-- IPv6 é agrupado por /64. As chaves do Redis (`attempts:*`) expiram sozinhas e não contêm o e-mail legível.
+- No cadastro contam os sucessos e os e-mails repetidos (corpo inválido não conta).
+- Na troca de e-mail contam as trocas aceitas e os e-mails repetidos, só depois de a senha atual conferir (senha errada entra nos limites de senha). Mudar nome, senha, foto ou só a caixa do e-mail não conta.
+- Os dois limites só reduzem o ritmo: as respostas do cadastro e da troca de e-mail ainda revelam se o e-mail já existe.
+- IPv6 é agrupado por /64. As chaves do Redis (`attempts:*`) expiram sozinhas; as dos limites por IP contêm o IP, e nenhuma contém o e-mail legível.
 - Com o Redis fora do ar, a contagem continua na memória de cada processo, com os mesmos números, e um aviso é registrado no máximo uma vez por minuto.
 - O teste que compara o script do Redis com a contagem em memória só roda com um Redis de testes: `TEST_REDIS_URL=redis://127.0.0.1:6399 yarn test attemptScript`.
 

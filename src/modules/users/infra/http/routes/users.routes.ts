@@ -16,7 +16,7 @@ usersRouter.post('/',
     celebrate({
         [Segments.BODY]: {
             email: Joi.string().email().required(),
-            name: Joi.string().required(),
+            name: Joi.string().max(100).required(),
             password: Joi.string().min(6).required(),
         }
     }),
