@@ -1,4 +1,4 @@
-import { IsNull, MoreThan, QueryFailedError } from 'typeorm';
+import { IsNull, MoreThan, MoreThanOrEqual, QueryFailedError } from 'typeorm';
 
 import AppDataSource from '@shared/infra/typeorm/data-source';
 import AppError from '@shared/error/AppError';
@@ -83,7 +83,7 @@ describe('AppointmentsRepository', () => {
         expect(ormRepository.findOne).toHaveBeenCalledWith({ where: { date, userId, canceledAt: IsNull() } });
     });
 
-    it('should ignore canceled appointments, except by id and in the agenda', async () => {
+    it('should ignore canceled appointments, except by id, in the agenda and those that still occupy the time of the provider', async () => {
         const { date, providerId, userId } = data;
         const month = { providerId, year: 2020, month: 5 };
         const day = { ...month, day: 10 };
@@ -96,19 +96,52 @@ describe('AppointmentsRepository', () => {
         await appointmentsRepository.findAllInDayFromProvider({ ...day, includeCanceled: true });
 
         expect(ormRepository.findOne.mock.calls.map(([{ where }]) => where)).toEqual([
-            { date, providerId, canceledAt: IsNull() },
+            [
+                { date, providerId, canceledAt: IsNull() },
+                { date, providerId, canceledByProvider: true },
+            ],
             { id: 'id' },
         ]);
         const [fromUser, inMonth, inDay, agenda] = ormRepository.find.mock.calls.map(([options]) => options);
         expect(fromUser).toEqual({
-            where: { userId, date: MoreThan(date), canceledAt: IsNull() },
+            where: [{ userId, date: MoreThan(date), canceledAt: IsNull() }],
             relations: ['provider'],
-            order: { date: 'ASC' },
+            order: { date: 'ASC', canceledAt: { direction: 'DESC', nulls: 'FIRST' } },
         });
-        expect(inMonth.where.canceledAt).toEqual(IsNull());
-        expect(inDay.where.canceledAt).toEqual(IsNull());
-        expect(agenda.where).not.toHaveProperty('canceledAt');
+        for (const { where } of [inMonth, inDay]) {
+            expect(where).toEqual([
+                { providerId, date: expect.anything(), canceledAt: IsNull() },
+                { providerId, date: expect.anything(), canceledByProvider: true },
+            ]);
+        }
+        expect(agenda.where).toEqual([{ providerId, date: expect.anything() }]);
         expect(agenda.order).toEqual({ date: 'ASC', canceledAt: { direction: 'DESC', nulls: 'FIRST' } });
+    });
+
+    it('should include the appointments canceled by the provider since the given instant', async () => {
+        const { date, userId } = data;
+        const startOfDay = new Date(2020, 4, 10);
+
+        await appointmentsRepository.findAllFromUserAfter(userId, date, startOfDay);
+
+        expect(ormRepository.find.mock.calls[0][0].where).toEqual([
+            { userId, date: MoreThan(date), canceledAt: IsNull() },
+            { userId, date: MoreThanOrEqual(startOfDay), canceledByProvider: true },
+        ]);
+    });
+
+    it.each([
+        [1, true],
+        [0, false],
+    ])('should cancel by the provider only while active: %i changed answers %s', async (affected, canceled) => {
+        const canceledAt = new Date();
+        ormRepository.update.mockResolvedValueOnce({ affected });
+
+        expect(await appointmentsRepository.cancelByProvider('id', 'provider', canceledAt)).toBe(canceled);
+        expect(ormRepository.update).toHaveBeenCalledWith(
+            { id: 'id', providerId: 'provider', canceledAt: IsNull() },
+            { canceledAt, canceledByProvider: true },
+        );
     });
 
     it.each([

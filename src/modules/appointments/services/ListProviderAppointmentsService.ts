@@ -38,11 +38,12 @@ class ListProviderAppointmentsService {
                 includeCanceled: true,
             });
 
-            providerAppointments = appointments.map(({ id, date, canceledAt, user }) => ({
+            providerAppointments = appointments.map(({ id, date, canceledAt, canceledByProvider, user }) => ({
                 id,
                 date,
                 time: format(date, 'HH:mm'),
                 canceled_at: canceledAt,
+                canceled_by_provider: canceledByProvider,
                 user: user
                     ? { id: user.id, name: user.name, avatar_url: user.avatarUrl }
                     : null,

@@ -103,7 +103,7 @@ describe('ListProviderMonthAvailabilityService', () => {
 
     });
 
-    it('should ignore canceled appointments', async () => {
+    it('should ignore appointments canceled by the client, but not by the provider', async () => {
         jest.useFakeTimers();
         jest.setSystemTime(new Date(2020, 4, 10, 11));
         const appointments = await Promise.all(
@@ -117,6 +117,7 @@ describe('ListProviderMonthAvailabilityService', () => {
         );
         const day20 = async () => (await listProviderMonthAvailability.execute({ providerId: 'user', year: 2020, month: 5 }))[19];
 
+        await fakeAppointmentsRepository.cancelByProvider(appointments[1].id, 'user', new Date());
         expect(await day20()).toEqual({ day: 20, available: false });
         await fakeAppointmentsRepository.cancel(appointments[0].id, 'client', new Date());
         expect(await day20()).toEqual({ day: 20, available: true });

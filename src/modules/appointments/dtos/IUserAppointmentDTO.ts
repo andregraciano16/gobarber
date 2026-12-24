@@ -1,6 +1,6 @@
 import IProviderDTO from './IProviderDTO';
 
-// Próximo agendamento do cliente: do prestador, só os dados visíveis a qualquer usuário logado.
+// Agendamento do cliente: do prestador, só os dados visíveis a qualquer usuário logado.
 export default interface IUserAppointmentDTO {
     id: string;
     date: Date;
@@ -8,5 +8,7 @@ export default interface IUserAppointmentDTO {
     local_date: string;
     time: string;
     cancelable: boolean;
+    // Só quando o pedido inclui os cancelados.
+    canceled_by_provider?: boolean;
     provider: IProviderDTO | null;
 }

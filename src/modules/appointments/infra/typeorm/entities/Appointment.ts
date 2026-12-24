@@ -14,8 +14,12 @@ export const UNIQUE_PROVIDER_DATE = 'UniqueAppointmentProviderDate';
 export const UNIQUE_USER_DATE = 'UniqueAppointmentUserDate';
 
 @Entity('appointments')
-// Um cancelado não ocupa o horário.
-@Index(UNIQUE_PROVIDER_DATE, ['providerId', 'date'], { unique: true, where: '"canceled_at" IS NULL' })
+// O cancelado pelo prestador continua ocupando o horário dele: ele cancelou porque não pode atender.
+@Index(UNIQUE_PROVIDER_DATE, ['providerId', 'date'], {
+    unique: true,
+    where: '"canceled_at" IS NULL OR "canceled_by_provider"',
+})
+// Para o cliente, nenhum cancelado ocupa o horário.
 @Index(UNIQUE_USER_DATE, ['userId', 'date'], { unique: true, where: '"canceled_at" IS NULL' })
 // A agenda também busca os cancelados, que ficam fora dos índices únicos.
 @Index('AppointmentProviderDate', ['providerId', 'date'])
@@ -45,6 +49,9 @@ class Appointment {
     // Nulo enquanto o agendamento está ativo.
     @Column({ name: 'canceled_at', type: 'timestamp with time zone', nullable: true })
     canceledAt: Date | null;
+
+    @Column({ name: 'canceled_by_provider', type: 'boolean', default: false })
+    canceledByProvider: boolean;
 
     @CreateDateColumn({ name: 'created_at' })
     createdAt: Date;

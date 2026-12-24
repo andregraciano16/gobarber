@@ -2,6 +2,7 @@ import FakeAppointmentsRepository from '../repositories/fakes/FakeAppointmentsRe
 import ListProviderAppointmentsService from './ListProviderAppointmentsService';
 import User from '@modules/users/infra/typeorm/entities/User';
 import CreateAppointmentService from './CreateAppointmentService';
+import CancelAppointmentService from './CancelAppointmentService';
 import FakeNotificationRepository from '@modules/notifications/repositories/fakes/FakeNotificationRepository';
 import FakeUsersRepository from '@modules/users/repositories/fakes/FakeUsersRepository';
 import FakeCacheProvider from '@shared/container/providers/CacheProvider/fakes/FakeRedisCacheProvider';
@@ -12,6 +13,10 @@ let fakeCacheProvider: FakeCacheProvider;
 let listProviderAppointmentsService: ListProviderAppointmentsService;
 
 describe('ListProviderAppointments', () => {
+
+    afterEach(() => {
+        jest.restoreAllMocks();
+    });
 
     beforeEach(() => {
         fakeAppointmentsRepository = new FakeAppointmentsRepository();
@@ -41,8 +46,8 @@ describe('ListProviderAppointments', () => {
         });
 
         expect(appointments).toEqual([
-            { id: appointment1.id, date: appointment1.date, time: '08:00', canceled_at: null, user: null },
-            { id: appointment2.id, date: appointment2.date, time: '09:00', canceled_at: null, user: null },
+            { id: appointment1.id, date: appointment1.date, time: '08:00', canceled_at: null, canceled_by_provider: false, user: null },
+            { id: appointment2.id, date: appointment2.date, time: '09:00', canceled_at: null, canceled_by_provider: false, user: null },
         ]);
 
     });
@@ -68,7 +73,7 @@ describe('ListProviderAppointments', () => {
     it('should return only public data of the client, from the database and from the cache', async () => {
         const { id, date, user } = await createWithClient();
         const findAll = jest.spyOn(fakeAppointmentsRepository, 'findAllInDayFromProvider');
-        const expected = [{ id, date, time: '08:00', canceled_at: null, user: { id: 'client', name: 'John Doe', avatar_url: user.avatarUrl } }];
+        const expected = [{ id, date, time: '08:00', canceled_at: null, canceled_by_provider: false, user: { id: 'client', name: 'John Doe', avatar_url: user.avatarUrl } }];
 
         expect(await listProviderAppointmentsService.execute(day)).toEqual(expected);
         // O cache guarda JSON: a data volta como texto, igual à resposta HTTP.
@@ -123,6 +128,24 @@ describe('ListProviderAppointments', () => {
             [older, at(5)],
             [nextHour.id, null],
         ]);
+    });
+
+    it('should tell who canceled, even with the day already cached', async () => {
+        jest.spyOn(Date, 'now').mockReturnValue(new Date(2020, 4, 20, 5).getTime());
+        const cancelAppointment = new CancelAppointmentService(
+            fakeAppointmentsRepository, new FakeNotificationRepository(), fakeCacheProvider, new FakeUsersRepository(),
+        );
+        const [byClient, byProvider] = await Promise.all([8, 9].map(hour =>
+            fakeAppointmentsRepository.create({ providerId: 'provider', userId: 'client', date: new Date(2020, 4, 20, hour) }),
+        ));
+        const canceledByProvider = async () =>
+            (await listProviderAppointmentsService.execute(day)).map(item => [!!item.canceled_at, item.canceled_by_provider]);
+        expect(await canceledByProvider()).toEqual([[false, false], [false, false]]);
+
+        await cancelAppointment.execute({ appointmentId: byClient.id, userId: 'client' });
+        await cancelAppointment.execute({ appointmentId: byProvider.id, userId: 'provider' });
+
+        expect(await canceledByProvider()).toEqual([[true, false], [true, true]]);
     });
 
     it('should return the time in the business time zone', async () => {

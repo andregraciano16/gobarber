@@ -6,6 +6,7 @@ export default interface IProviderAppointmentDTO {
     time: string;
     // Nulo enquanto o agendamento está ativo.
     canceled_at: Date | null;
+    canceled_by_provider: boolean;
     user: {
         id: string;
         name: string;

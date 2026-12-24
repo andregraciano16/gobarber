@@ -1,4 +1,4 @@
-import { Repository, Raw, IsNull, MoreThan, QueryFailedError } from 'typeorm';
+import { Repository, Raw, IsNull, MoreThan, MoreThanOrEqual, QueryFailedError } from 'typeorm';
 import AppDataSource from '@shared/infra/typeorm/data-source';
 import IAppointmentRepository from '@modules/appointments/repositories/IAppointmentsRepository';
 import AppointmentAlreadyBookedError from '@modules/appointments/errors/AppointmentAlreadyBookedError';
@@ -9,6 +9,9 @@ import IFindAllInMonthFromProviderDTO from '../../../dtos/IFindAllInMonthFromPro
 import IFindAllInDayFromProviderDTO from '../../../dtos/IFindAllInDayFromProviderDTO';
 
 const PG_UNIQUE_VIOLATION = '23505';
+
+// Ocupam o horário do prestador, como no índice único: os ativos e os cancelados por ele. O find une os filtros com OR.
+const OCCUPYING = [{ canceledAt: IsNull() }, { canceledByProvider: true }];
 
 function isUniqueViolation(err: unknown, constraintName: string): boolean {
     if (!(err instanceof QueryFailedError)) {
@@ -33,7 +36,7 @@ class AppointmentsRepository implements IAppointmentRepository {
     public async findByDate(date: Date, providerId: string): Promise<Appointment | undefined> {
         
         const findAppointment = await this.ormRepository.findOne({
-            where: { date, providerId, canceledAt: IsNull() },
+            where: OCCUPYING.map(status => ({ date, providerId, ...status })),
         });
         return findAppointment ?? undefined;
     }
@@ -45,25 +48,33 @@ class AppointmentsRepository implements IAppointmentRepository {
         return findAppointment ?? undefined;
     }
 
-    public async findAllFromUserAfter(userId: string, date: Date): Promise<Appointment[]> {
+    public async findAllFromUserAfter(userId: string, date: Date, canceledByProviderFrom?: Date): Promise<Appointment[]> {
         return this.ormRepository.find({
-            where: { userId, date: MoreThan(date), canceledAt: IsNull() },
+            where: [
+                { userId, date: MoreThan(date), canceledAt: IsNull() },
+                ...(canceledByProviderFrom
+                    ? [{ userId, date: MoreThanOrEqual(canceledByProviderFrom), canceledByProvider: true }]
+                    : []),
+            ],
             relations: ['provider'],
-            order: { date: 'ASC' },
+            order: {
+                date: 'ASC',
+                canceledAt: { direction: 'DESC', nulls: 'FIRST' },
+            },
         });
     }
 
     public async findAllInMonthFromProvider({ providerId, month, year }: IFindAllInMonthFromProviderDTO): Promise<Appointment[]>{
         const parsedMonth = String(month).padStart(2, '0');
         const appointment = this.ormRepository.find({
-            where: {
+            where: OCCUPYING.map(status => ({
                 providerId,
                 date: Raw(
                     (dateFieldName: string) => `to_char(${dateFieldName}, 'MM-YYYY') = :monthYear`,
                     { monthYear: `${parsedMonth}-${year}` },
                 ),
-                canceledAt: IsNull(),
-            }
+                ...status,
+            })),
         });
         return appointment;
     }
@@ -73,14 +84,14 @@ class AppointmentsRepository implements IAppointmentRepository {
         const parsedMonth = String(month).padStart(2, '0');
         const parsedDay = String(day).padStart(2, '0');
         const appointment = this.ormRepository.find({
-            where: {
+            where: (includeCanceled ? [{}] : OCCUPYING).map(status => ({
                 providerId,
                 date: Raw(
                     (dateFieldName: string) => `to_char(${dateFieldName}, 'DD-MM-YYYY') = :dayMonthYear`,
                     { dayMonthYear: `${parsedDay}-${parsedMonth}-${year}` },
                 ),
-                ...(!includeCanceled && { canceledAt: IsNull() }),
-            },
+                ...status,
+            })),
             relations: ['user'],
             order: {
                 date:"ASC",
@@ -110,6 +121,14 @@ class AppointmentsRepository implements IAppointmentRepository {
 
     public async cancel(id: string, userId: string, canceledAt: Date): Promise<boolean> {
         const { affected } = await this.ormRepository.update({ id, userId, canceledAt: IsNull() }, { canceledAt });
+        return affected === 1;
+    }
+
+    public async cancelByProvider(id: string, providerId: string, canceledAt: Date): Promise<boolean> {
+        const { affected } = await this.ormRepository.update(
+            { id, providerId, canceledAt: IsNull() },
+            { canceledAt, canceledByProvider: true },
+        );
         return affected === 1;
     }
 }

@@ -7,7 +7,14 @@ import IFindAllInMonthFromProviderDTO from '../../dtos/IFindAllInMonthFromProvid
 import IFindAllInDayFromProviderDTO from '../../dtos/IFindAllInDayFromProviderDTO';
 
 import { randomUUID } from 'crypto';
-import { compareAsc, getDate, getMonth, getYear, isAfter, isEqual } from 'date-fns';
+import { compareAsc, getDate, getMonth, getYear, isAfter, isBefore, isEqual } from 'date-fns';
+
+// O cancelado pelo prestador continua ocupando o horário dele.
+const isOccupying = ({ canceledAt, canceledByProvider }: Appointment) => !canceledAt || canceledByProvider;
+
+// No mesmo horário, o ativo (sem data de cancelamento) vem primeiro e depois o cancelado mais recente.
+const compareByDate = (a: Appointment, b: Appointment) =>
+    compareAsc(a.date, b.date) || Number(b.canceledAt ?? Infinity) - Number(a.canceledAt ?? Infinity);
 
 class AppointmentsRepository implements IAppointmentRepository {
 
@@ -23,7 +30,7 @@ class AppointmentsRepository implements IAppointmentRepository {
         const findAppointment = this.appointments.find(
             appointment => isEqual(appointment.date, date) &&
             appointment.providerId === provider_id &&
-            !appointment.canceledAt,
+            isOccupying(appointment),
         );
         return findAppointment;
     }
@@ -37,14 +44,15 @@ class AppointmentsRepository implements IAppointmentRepository {
         return findAppointment;
     }
 
-    public async findAllFromUserAfter(userId: string, date: Date): Promise<Appointment[]> {
+    public async findAllFromUserAfter(userId: string, date: Date, canceledByProviderFrom?: Date): Promise<Appointment[]> {
         return this.appointments
             .filter(appointment =>
                 appointment.userId === userId &&
-                isAfter(appointment.date, date) &&
-                !appointment.canceledAt,
+                (appointment.canceledAt
+                    ? canceledByProviderFrom && appointment.canceledByProvider && !isBefore(appointment.date, canceledByProviderFrom)
+                    : isAfter(appointment.date, date)),
             )
-            .sort((a, b) => compareAsc(a.date, b.date));
+            .sort(compareByDate);
     }
 
     public async findAllInMonthFromProvider({ providerId, month, year }: IFindAllInMonthFromProviderDTO): Promise<Appointment[]> {
@@ -52,7 +60,7 @@ class AppointmentsRepository implements IAppointmentRepository {
             return (appointment.providerId === providerId &&
                 getMonth(appointment.date) + 1 === month &&
                 getYear(appointment.date) === year) &&
-                !appointment.canceledAt
+                isOccupying(appointment)
         });
         return appointments;
     }
@@ -63,20 +71,16 @@ class AppointmentsRepository implements IAppointmentRepository {
                 getMonth(appointment.date) + 1 === month &&
                 getYear(appointment.date) === year) &&
                 getDate(appointment.date) === day &&
-                (includeCanceled || !appointment.canceledAt)
+                (includeCanceled || isOccupying(appointment))
         });
-        return appointments.sort((a, b) =>
-            compareAsc(a.date, b.date) ||
-            // O ativo, sem data de cancelamento, vem primeiro.
-            Number(b.canceledAt ?? Infinity) - Number(a.canceledAt ?? Infinity),
-        );
+        return appointments.sort(compareByDate);
     }
 
     public async create({ providerId, userId, date }: ICreateAppointmentDTO): Promise<Appointment> {
         const alreadyBooked = this.appointments.some(
             appointment => isEqual(appointment.date, date) &&
             appointment.providerId === providerId &&
-            !appointment.canceledAt,
+            isOccupying(appointment),
         );
 
         if (alreadyBooked) {
@@ -95,7 +99,7 @@ class AppointmentsRepository implements IAppointmentRepository {
 
         const appointment = new Appointment();
 
-        Object.assign(appointment, { id: randomUUID(), date, providerId, userId, canceledAt: null });
+        Object.assign(appointment, { id: randomUUID(), date, providerId, userId, canceledAt: null, canceledByProvider: false });
 
         this.appointments.push(appointment);
 
@@ -114,6 +118,22 @@ class AppointmentsRepository implements IAppointmentRepository {
         }
 
         active.canceledAt = canceledAt;
+
+        return true;
+    }
+
+    public async cancelByProvider(id: string, providerId: string, canceledAt: Date): Promise<boolean> {
+        const active = this.appointments.find(
+            appointment => appointment.id === id &&
+            appointment.providerId === providerId &&
+            !appointment.canceledAt,
+        );
+
+        if (!active) {
+            return false;
+        }
+
+        Object.assign(active, { canceledAt, canceledByProvider: true });
 
         return true;
     }
