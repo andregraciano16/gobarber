@@ -2,8 +2,18 @@ import { Request, Response } from 'express';
 import { container } from 'tsyringe';
 
 import CreateAppointmentService from '../../../services/CreateAppointmentService';
+import ListUserAppointmentsService from '../../../services/ListUserAppointmentsService';
 
 export default class AppointmentsController {
+    public async index(request: Request, response: Response): Promise<Response> {
+        const userId = request.user.id;
+
+        const listUserAppointments = container.resolve(ListUserAppointmentsService);
+
+        const appointments = await listUserAppointments.execute({ userId });
+        return response.json(appointments);
+    }
+
     public async create(request: Request, response: Response): Promise<Response> {
         const userId = request.user.id;
         const { providerId, date } = request.body;

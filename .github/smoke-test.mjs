@@ -1,4 +1,4 @@
-// Sobe a API compilada e testa cadastro, login e uma rota autenticada.
+// Sobe a API compilada e testa cadastro, login, agendamento e cancelamento.
 // Não chame /password/forgot aqui: o driver de e-mail padrão (ethereal) sai para a internet.
 import { spawn } from 'node:child_process';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -6,20 +6,20 @@ import { setTimeout as sleep } from 'node:timers/promises';
 const url = 'http://127.0.0.1:3333';
 const request = (path, options = {}) =>
     fetch(url + path, { ...options, signal: AbortSignal.timeout(10_000) });
-const post = body => ({
+const post = (body, headers) => ({
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: { 'Content-Type': 'application/json', ...headers },
     body: JSON.stringify(body),
 });
 
-async function expectOk(path, options) {
+async function expectOk(path, options, status = 200) {
     const response = await request(path, options);
     const body = await response.text();
     console.log(`${options.method || 'GET'} ${path} -> ${response.status}`);
-    if (response.status !== 200) {
-        throw new Error(`Esperava 200 em ${path}, veio ${response.status}: ${body}`);
+    if (response.status !== status) {
+        throw new Error(`Esperava ${status} em ${path}, veio ${response.status}: ${body}`);
     }
-    return JSON.parse(body);
+    return body && JSON.parse(body);
 }
 
 // A porta é fixa: se algo já responde nela, o teste não seria da API que vamos subir.
@@ -43,8 +43,21 @@ try {
 
     const user = { name: 'Teste CI', email: 'ci@example.com', password: 'senha-do-ci' };
     await expectOk('/users', post(user));
+    await expectOk('/users', post({ ...user, name: 'Prestador CI', email: 'prestador@example.com' }));
     const { token } = await expectOk('/sessions', post({ email: user.email, password: user.password }));
-    await expectOk('/providers', { headers: { Authorization: `Bearer ${token}` } });
+    const headers = { Authorization: `Bearer ${token}` };
+    const [provider] = await expectOk('/providers', { headers });
+
+    // 15h UTC de amanhã: dentro do expediente em America/Sao_Paulo e sempre no prazo de cancelamento.
+    const date = new Date();
+    date.setUTCDate(date.getUTCDate() + 1);
+    date.setUTCHours(15, 0, 0, 0);
+    const appointment = post({ providerId: provider.id, date }, headers);
+    await expectOk('/appointments', appointment);
+    const [{ id }] = await expectOk('/appointments', { headers });
+    await expectOk(`/appointments/${id}/cancel`, { method: 'PATCH', headers }, 204);
+    // O horário liberado pode ser agendado de novo.
+    await expectOk('/appointments', appointment);
 } catch (error) {
     console.error(error);
     console.error(`--- Log da API ---\n${log}`);

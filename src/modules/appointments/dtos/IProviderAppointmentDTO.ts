@@ -4,6 +4,8 @@ export default interface IProviderAppointmentDTO {
     date: Date;
     // "HH:mm" no fuso do negócio (APP_TIMEZONE).
     time: string;
+    // Nulo enquanto o agendamento está ativo.
+    canceled_at: Date | null;
     user: {
         id: string;
         name: string;

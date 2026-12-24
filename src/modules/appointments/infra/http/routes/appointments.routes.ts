@@ -4,6 +4,9 @@ import { celebrate, Segments, Joi } from 'celebrate';
 import ensureAuthenticated from '../../../../users/infra/http/middlewares/ensureAuthenticated';
 import AppointmentsController from '../controllers/AppointmentsController';
 import ProviderAppointmentsController from '../controllers/ProviderAppointmentsController';
+import CanceledAppointmentsController from '../controllers/CanceledAppointmentsController';
+import { dayQuery } from '../validations/calendarQuery';
+import uuid from '@shared/infra/http/validations/uuid';
 
 const appointmentsRouter = Router();
 
@@ -11,16 +14,34 @@ appointmentsRouter.use(ensureAuthenticated);
 
 const appointmentsController = new AppointmentsController();
 const providerAppointmentsController = new ProviderAppointmentsController();
+const canceledAppointmentsController = new CanceledAppointmentsController();
+
+appointmentsRouter.get('/', appointmentsController.index);
 
 appointmentsRouter.post('/',
     celebrate({
         [Segments.BODY]: {
-            providerId: Joi.string().uuid().required(),
-            date: Joi.date()
+            providerId: uuid,
+            // O mesmo limite das consultas de agenda e disponibilidade: até o ano 9999, no fuso do negócio.
+            date: Joi.date().less(new Date(10000, 0)).required()
         }
     }),
     appointmentsController.create
  );
-appointmentsRouter.get('/me', providerAppointmentsController.index);
+appointmentsRouter.get('/me',
+    celebrate({
+        [Segments.QUERY]: dayQuery,
+    }),
+    providerAppointmentsController.index
+);
+
+appointmentsRouter.patch('/:id/cancel',
+    celebrate({
+        [Segments.PARAMS]: {
+            id: uuid,
+        }
+    }),
+    canceledAppointmentsController.update
+);
 
 export default appointmentsRouter;

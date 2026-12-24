@@ -54,6 +54,23 @@ describe('ListProviderDayAvailabilityService', () => {
 
     });
 
+    it('should ignore canceled appointments', async () => {
+        const { id } = await fakeAppointmentsRepository.create({
+            providerId: 'user',
+            userId: 'client',
+            date: new Date(2020, 4, 20, 14),
+        });
+        jest.spyOn(Date, 'now').mockReturnValue(new Date(2020, 4, 20, 7).getTime());
+        const isAvailable = async () => {
+            const hours = await listProviderDayAvailability.execute({ providerId: 'user', year: 2020, month: 5, day: 20 });
+            return hours.find(({ hour }) => hour === 14)?.available;
+        };
+
+        expect(await isAvailable()).toBe(false);
+        await fakeAppointmentsRepository.cancel(id, 'client', new Date());
+        expect(await isAvailable()).toBe(true);
+    });
+
     it('should return the exact instant of each hour in the business time zone', async () => {
         const availability = await listProviderDayAvailability.execute({
             providerId: 'user',

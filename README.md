@@ -44,7 +44,7 @@
 **RF**
 
 - O usuário deve poder listar seus agendamentos em um dia específicos.
-- O pestador deve receber uma notificação sempre que houver um novo agendamento.
+- O pestador deve receber uma notificação sempre que houver um novo agendamento ou um cancelamento.
 - O prestador deve poder listar todas as notificações não lidas.
 
 **RNF**
@@ -57,6 +57,7 @@
 
 - A notificação deve ter um status de lida ou não lida para que o prestador possa controlar.
 - A agenda do prestador mostra apenas nome e foto dos clientes, sem e-mail nem outros dados pessoais.
+- A agenda também mostra os agendamentos cancelados. No mesmo horário, o ativo vem primeiro e depois os cancelados, do mais recente ao mais antigo.
 
 # Agendamento de serviço
 
@@ -66,6 +67,8 @@
 - O usuário deve poder listar todos os dias de um mês com pelo menos um horário disponível de um prestador.
 - O usuário deve poder listar horários disponíveis em um dia específico de um prestador.
 - O usuário deve poder realizar um novo agendamento com um prestador.
+- O usuário deve poder listar seus próximos agendamentos.
+- O usuário deve poder cancelar um agendamento seu.
 
 **RNF**
 
@@ -79,8 +82,31 @@
 - O usuário não pode ter dois agendamentos no mesmo horário, mesmo com prestadores diferentes.
 - O usuário não pode agendar em um horário que já passou.
 - O usuário não pode agendar serviço consigo mesmo.
+- Só o cliente cancela, até 2 horas antes do horário (exatamente 2 horas ainda vale), pelo relógio da API.
+- Cancelar libera o horário na hora, para o mesmo cliente ou para outro. O agendamento cancelado não volta a valer: é preciso agendar de novo.
+- Cancelar de novo não é erro e não avisa o prestador outra vez. Se o aviso ao prestador falhar, o cancelamento vale mesmo assim.
 - Dias e horas seguem um fuso único, o do negócio (`APP_TIMEZONE`), qualquer que seja o fuso do servidor, do banco ou do aparelho do usuário. Só o dia marcado como "hoje" no calendário do web e do app ainda é o do aparelho.
 - A listagem de prestadores mostra apenas nome e foto, sem e-mail nem outros dados pessoais.
+
+## Rotas
+
+Todas exigem login.
+
+| Rota | Resposta |
+| --- | --- |
+| `GET /appointments` | Próximos agendamentos ativos do cliente, do mais próximo ao mais distante: `id`, `date` (ISO 8601 em UTC), `local_date` ("yyyy-MM-dd") e `time` ("HH:mm") no fuso do negócio, `cancelable` (ainda está no prazo) e `provider` (`id`, `name` e `avatar_url`, ou `null` se foi excluído) |
+| `POST /appointments` | Cria o agendamento. `providerId` e `date` são obrigatórios |
+| `PATCH /appointments/:id/cancel` | 204 sem corpo, também se já estava cancelado; 404 se não existe ou é de outra pessoa (inclusive para o prestador); 400 fora do prazo |
+| `GET /appointments/me?year=&month=&day=` | Agenda do prestador no dia. `canceled_at` é `null` nos ativos |
+| `GET /providers/:providerId/month-availability?year=&month=` | Dias do mês com horário livre |
+| `GET /providers/:providerId/day-availability?year=&month=&day=` | Horários do dia |
+
+- `year` (1970 a 9999), `month` (1 a 12) e `day` são inteiros obrigatórios, uma vez cada, e o dia precisa existir no mês. Outros parâmetros são ignorados.
+- Os ids são UUIDs com hifens (sem chaves nem colchetes); maiúsculas são aceitas.
+- Acima de 20 agendamentos por hora, `POST /appointments` responde 429 (veja [Limite de tentativas](#limite-de-tentativas)).
+- Dados inválidos respondem 400 com `"message":"Validation failed"` e o campo em `validation`; JSON malformado, 400 com `Invalid JSON`.
+
+Quando uma consulta ao banco falha (erro 500), o log registra só o código, a tabela, a restrição e a pilha, sem os dados enviados.
 
 # Como rodar (desenvolvimento)
 
@@ -95,7 +121,7 @@
 A cada pull request (e a cada push no `master`), o GitHub Actions roda, em dois jobs:
 
 - **Verificar:** checagem de tipos, lint, testes e build.
-- **Integração:** migrations num banco vazio, os testes do limite de tentativas e do cache com Redis real e a API compilada respondendo a cadastro, login e listagem de prestadores.
+- **Integração:** migrations num banco vazio, os testes do limite de tentativas e do cache com Redis real e a API compilada respondendo a cadastro, login, listagem de prestadores, agendamento e cancelamento.
 
 O resultado vermelho avisa que algo falhou, mas não bloqueia o merge.
 
@@ -125,6 +151,23 @@ O DataSource fica em `src/shared/infra/typeorm/data-source.ts`; os scripts abaix
 Publique o app antes ou junto: o anterior mostra só o erro genérico, que sugere tentar de novo.
 
 Para voltar à versão anterior, pare a API e desfaça esta migration (`yarn migration:revert`, se for a última) antes de subir a antiga.
+
+**Implantação do cancelamento de agendamentos** (`AddCanceledAtToAppointments`), nesta ordem:
+
+1. Publique o web. O anterior mostra um agendamento cancelado como se estivesse ativo.
+2. Pare a API.
+3. Rode `yarn migration:run`. Os agendamentos existentes continuam ativos.
+4. Suba a API nova.
+5. Publique o app. As telas de listar e cancelar só funcionam com a API nova.
+
+Não misture as versões da API e do banco: a API antiga com o banco novo trata um cancelado como horário ocupado e o mostra como ativo; a API nova com o banco antigo responde 500 a tudo que envolve agendamentos.
+
+Para voltar à versão anterior:
+
+1. Pare a API.
+2. Se algum agendamento foi cancelado, `yarn migration:revert` aborta sem alterar nada, porque ele voltaria a valer. Faça um backup e apague os cancelados: `DELETE FROM appointments WHERE canceled_at IS NOT NULL;`
+3. Rode `yarn migration:revert` (se esta for a última migration).
+4. Suba a API antiga. O web novo pode ficar; o app novo mostra erro ao listar e ao cancelar, então volte-o também.
 
 Para usar outro banco (por exemplo, um banco descartável de testes), sobrescreva a variável: `DB_NAME=outro_banco yarn migration:run`.
 
@@ -213,13 +256,15 @@ Sempre ligado, independente de `RATE_LIMIT_ENABLED`. Os números ficam em `src/c
 | Recuperação de senha | IP | 10 pedidos em 1 h | até o fim da janela | - |
 | Cadastro (`POST /users`) | IP | 20 pedidos em 1 h | até o fim da janela | - |
 | Troca de e-mail (`PUT /profile`) | IP | 20 pedidos em 1 h | até o fim da janela | - |
+| Agendamento (`POST /appointments`) | cliente | 20 pedidos em 1 h | até o fim da janela | - |
 
 - O bloqueio responde 429 com o cabeçalho `Retry-After` e o corpo `{"status":"error","message":"Too many attempts","retryAfter":<segundos>}`, mesmo com a senha certa. Tentar durante o bloqueio não o prolonga.
 - Redefinir ou trocar a senha libera a conta (login em qualquer IP e senha atual do perfil); o limite por IP continua valendo.
 - Todo pedido de recuperação conta para o IP, inclusive os que já passaram do limite do e-mail.
 - No cadastro contam os sucessos e os e-mails repetidos (corpo inválido não conta).
 - Na troca de e-mail contam as trocas aceitas e os e-mails repetidos, só depois de a senha atual conferir (senha errada entra nos limites de senha). Mudar nome, senha, foto ou só a caixa do e-mail não conta.
-- Os dois limites só reduzem o ritmo: as respostas do cadastro e da troca de e-mail ainda revelam se o e-mail já existe.
+- No agendamento conta só o pedido que chega à gravação: o recusado por dado inválido ou horário já ocupado não conta. Cancelar não tem limite, não conta e não devolve a vaga.
+- Os limites do cadastro e da troca de e-mail só reduzem o ritmo: as respostas ainda revelam se o e-mail já existe.
 - IPv6 é agrupado por /64. As chaves do Redis (`attempts:*`) expiram sozinhas; as dos limites por IP contêm o IP, e nenhuma contém o e-mail legível.
 - Com o Redis fora do ar, a contagem continua na memória de cada processo, com os mesmos números, e um aviso é registrado no máximo uma vez por minuto.
 - O teste que compara o script do Redis com a contagem em memória só roda com um Redis de testes: `TEST_REDIS_URL=redis://127.0.0.1:6399 yarn test attemptScript`.

@@ -6,6 +6,7 @@ import AppError from '@shared/error/AppError';
 import FakeCacheProvider from '@shared/container/providers/CacheProvider/fakes/FakeRedisCacheProvider';
 import FakeRedisClient from '@shared/container/providers/CacheProvider/fakes/FakeRedisClient';
 import RedisCacheProvider from '@shared/container/providers/CacheProvider/implementations/RedisCacheProvider';
+import FakeAttemptLimiterProvider from '@shared/container/providers/AttemptLimiterProvider/fakes/FakeAttemptLimiterProvider';
 import FakeUsersRepository from '@modules/users/repositories/fakes/FakeUsersRepository';
 import User from '@modules/users/infra/typeorm/entities/User';
 
@@ -37,6 +38,7 @@ describe('CreateAppointment', () => {
             fakeNotificationRepository,
             fakeCacheProvider,
             fakeUsersRepository,
+            new FakeAttemptLimiterProvider(),
         );
     });
 
@@ -117,7 +119,7 @@ describe('CreateAppointment', () => {
 
     it('should create only one appointment when two requests race for the same time', async () => {
         const now = new Date(2020, 4, 10, 12).getTime();
-        jest.spyOn(Date, 'now').mockReturnValueOnce(now).mockReturnValueOnce(now);
+        jest.spyOn(Date, 'now').mockReturnValue(now);
         const date = new Date(2020, 4, 10, 13);
         const findByDate = jest.spyOn(fakeAppointmentRepository, 'findByDate');
         const createNotification = jest.spyOn(fakeNotificationRepository, 'create');
@@ -149,7 +151,7 @@ describe('CreateAppointment', () => {
 
     it('should not be able to create two appointments for the same user on the same time', async () => {
         const now = new Date(2020, 4, 10, 12).getTime();
-        jest.spyOn(Date, 'now').mockReturnValueOnce(now).mockReturnValueOnce(now);
+        jest.spyOn(Date, 'now').mockReturnValue(now);
         const otherProvider = await fakeUsersRepository.create({
             name: 'Other Provider',
             email: 'other@example.com',
@@ -257,7 +259,7 @@ describe('CreateAppointment', () => {
 
     it('should be able to create appointments on the same time with different users and providers', async () => {
         const now = new Date(2020, 4, 10, 12).getTime();
-        jest.spyOn(Date, 'now').mockReturnValueOnce(now).mockReturnValueOnce(now);
+        jest.spyOn(Date, 'now').mockReturnValue(now);
         const date = new Date(2020, 4, 10, 13);
         const otherProvider = await fakeUsersRepository.create({
             name: 'Other Provider',
@@ -273,6 +275,65 @@ describe('CreateAppointment', () => {
         });
 
         expect(appointment.providerId).toBe(otherProvider.id);
+    });
+
+    it('should ignore canceled appointments of the provider and of the user', async () => {
+        jest.spyOn(Date, 'now').mockReturnValue(new Date(2020, 4, 10, 10).getTime());
+        const date = new Date(2020, 4, 10, 13);
+        const book = () => createAppointment.execute({ date, userId: 'user', providerId: provider.id });
+        const canceled = await book();
+        await fakeAppointmentRepository.cancel(canceled.id, 'user', new Date());
+
+        const appointment = await book();
+
+        expect(appointment.id).not.toBe(canceled.id);
+        await expect(book()).rejects.toMatchObject({ message: 'This appointment is already booked' });
+    });
+
+    describe('limit of appointments per user', () => {
+        // Um horário diferente a cada chamada: das 8h às 17h, em dias seguidos.
+        const slot = (index: number) => new Date(2020, 4, 11 + Math.floor(index / 10), 8 + (index % 10));
+        const book = (index: number, userId = 'user') =>
+            createAppointment.execute({ date: slot(index), userId, providerId: provider.id });
+        const range = (length: number) => Array.from({ length }, (_, index) => index);
+
+        beforeEach(() => {
+            jest.spyOn(Date, 'now').mockReturnValue(new Date(2020, 4, 10, 12).getTime());
+        });
+
+        it('should save only 20 of 25 simultaneous requests, without affecting other users', async () => {
+            const create = jest.spyOn(fakeAppointmentRepository, 'create');
+            const notify = jest.spyOn(fakeNotificationRepository, 'create');
+            const invalidate = jest.spyOn(fakeCacheProvider, 'invalidate');
+
+            const results = await Promise.allSettled(range(25).map(index => book(index)));
+
+            const refused = results.flatMap(result => (result.status === 'rejected' ? [result.reason] : []));
+            expect(refused).toHaveLength(5);
+            refused.forEach(reason => {
+                expect(reason).toMatchObject({ statusCode: 429, message: 'Too many attempts', retryAfter: 3600 });
+            });
+            [create, notify, invalidate].forEach(spy => expect(spy).toHaveBeenCalledTimes(20));
+            await expect(book(30, 'other-user')).resolves.toHaveProperty('id');
+        });
+
+        it('should not count refused requests', async () => {
+            await book(0, 'other-user');
+            const past = new Date(2020, 4, 9, 13);
+            const closed = new Date(2020, 4, 11, 7);
+
+            for (let attempt = 0; attempt < 25; attempt += 1) {
+                await expect(book(0)).rejects.toMatchObject({ statusCode: 400 });
+                for (const date of [past, closed]) {
+                    await expect(
+                        createAppointment.execute({ date, userId: 'user', providerId: provider.id }),
+                    ).rejects.toMatchObject({ statusCode: 400 });
+                }
+            }
+
+            const results = await Promise.allSettled(range(21).map(index => book(index + 1)));
+            expect(results.filter(({ status }) => status === 'fulfilled')).toHaveLength(20);
+        });
     });
 
     it('should not be able to create an appointment on a past date', async () => {
@@ -424,6 +485,7 @@ describe('CreateAppointment', () => {
             fakeNotificationRepository,
             new RedisCacheProvider(client.asRedis()),
             fakeUsersRepository,
+            new FakeAttemptLimiterProvider(),
         );
         client.disconnect();
 
