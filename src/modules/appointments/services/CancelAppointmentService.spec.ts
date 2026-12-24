@@ -3,10 +3,12 @@ import FakeNotificationRepository from '@modules/notifications/repositories/fake
 import FakeCacheProvider from '@shared/container/providers/CacheProvider/fakes/FakeRedisCacheProvider';
 import providerAppointmentsCacheKey from '../utils/providerAppointmentsCacheKey';
 import CancelAppointmentService from './CancelAppointmentService';
+import FakeUsersRepository from '@modules/users/repositories/fakes/FakeUsersRepository';
 
 let appointments: FakeAppointmentsRepository;
 let notifications: FakeNotificationRepository;
 let cache: FakeCacheProvider;
+let users: FakeUsersRepository;
 let cancelAppointment: CancelAppointmentService;
 let notify: jest.SpyInstance;
 let invalidate: jest.SpyInstance;
@@ -23,7 +25,8 @@ describe('CancelAppointment', () => {
         appointments = new FakeAppointmentsRepository();
         notifications = new FakeNotificationRepository();
         cache = new FakeCacheProvider();
-        cancelAppointment = new CancelAppointmentService(appointments, notifications, cache);
+        users = new FakeUsersRepository();
+        cancelAppointment = new CancelAppointmentService(appointments, notifications, cache, users);
         notify = jest.spyOn(notifications, 'create');
         invalidate = jest.spyOn(cache, 'invalidate');
         jest.spyOn(Date, 'now').mockReturnValue(deadline - HOUR);
@@ -44,7 +47,7 @@ describe('CancelAppointment', () => {
             [providerAppointmentsCacheKey('provider', { year: 2020, month: 5, day: 10 })],
         ]);
         expect(notify.mock.calls).toEqual([
-            [{ recipient_id: 'provider', content: 'Agendamento do dia 10/05/2020 às 13:00h cancelado pelo cliente' }],
+            [{ recipient_id: 'provider', content: 'Agendamento de 10/05/2020 às 13:00 cancelado por: Um cliente' }],
         ]);
         const [saved, invalidated, notified] = [save, invalidate, notify].map(spy => spy.mock.invocationCallOrder[0]);
         expect(saved).toBeLessThan(invalidated);
@@ -65,7 +68,7 @@ describe('CancelAppointment', () => {
             providerAppointmentsCacheKey('provider', { year: 2020, month: 5, day: 10 }),
         );
         expect(notify).toHaveBeenCalledWith(
-            expect.objectContaining({ content: expect.stringContaining('10/05/2020 às 23:00h') }),
+            expect.objectContaining({ content: 'Agendamento de 10/05/2020 às 23:00 cancelado por: Um cliente' }),
         );
     });
 
@@ -149,6 +152,36 @@ describe('CancelAppointment', () => {
         expect(invalidate).toHaveBeenCalledTimes(1);
         expect(log.mock.calls).toEqual([
             ['Failed to notify the provider about the canceled appointment:', 'QueryFailedError', '23503'],
+        ]);
+    });
+
+    it('should name the client in the notification', async () => {
+        const client = await users.create({ name: 'Maria Souza', email: 'maria@example.com', password: 'hash' });
+        const { id } = await appointments.create({ providerId: 'provider', userId: client.id, date });
+
+        await cancel(id, client.id);
+
+        expect(notify).toHaveBeenCalledWith({
+            recipient_id: 'provider',
+            content: 'Agendamento de 10/05/2020 às 13:00 cancelado por: Maria Souza',
+        });
+    });
+
+    it('should still notify when searching for the client name fails', async () => {
+        const { id } = await book();
+        const log = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+        jest.spyOn(users, 'findById').mockRejectedValueOnce(
+            Object.assign(new Error('John Doe'), { name: 'QueryFailedError', code: '57P01' }),
+        );
+
+        await expect(cancel(id)).resolves.toBeUndefined();
+
+        expect(notify).toHaveBeenCalledWith({
+            recipient_id: 'provider',
+            content: 'Agendamento de 10/05/2020 às 13:00 cancelado por: Um cliente',
+        });
+        expect(log.mock.calls).toEqual([
+            ['Failed to find the client name for the notification:', 'QueryFailedError', '57P01'],
         ]);
     });
 

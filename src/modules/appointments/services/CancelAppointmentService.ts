@@ -7,6 +7,8 @@ import INotificationRepository from '@modules/notifications/repositories/INotifi
 import ICacheProvider from '@shared/container/providers/CacheProvider/models/ICacheProvider';
 import providerAppointmentsCacheKey from '../utils/providerAppointmentsCacheKey';
 import { CANCELLATION_DEADLINE_HOURS, isCancelable } from '../utils/cancellationDeadline';
+import notifyProvider from '../utils/notifyProvider';
+import IUserRepository from '@modules/users/repositories/IUserRepository';
 
 interface IRequest {
     appointmentId: string;
@@ -25,6 +27,9 @@ class CancelAppointmentService {
 
         @inject('CacheProvider')
         private cacheProvider: ICacheProvider,
+
+        @inject('UserRepository')
+        private userRepository: IUserRepository,
     ) { }
 
     public async execute({ appointmentId, userId }: IRequest): Promise<void> {
@@ -64,16 +69,14 @@ class CancelAppointmentService {
             }),
         );
 
-        try {
-            await this.notificationRepository.create({
-                recipient_id: providerId,
-                content: `Agendamento do dia ${format(date, "dd/MM/yyyy 'às' HH:mm'h'")} cancelado pelo cliente`,
-            });
-        } catch (err) {
-            // Só o nome e o código: o erro do banco traz os dados gravados.
-            const { name, code } = Object(err);
-            console.error('Failed to notify the provider about the canceled appointment:', name, code);
-        }
+        await notifyProvider({
+            userRepository: this.userRepository,
+            notificationRepository: this.notificationRepository,
+            providerId,
+            clientId: userId,
+            content: name => `Agendamento de ${format(date, "dd/MM/yyyy 'às' HH:mm")} cancelado por: ${name}`,
+            failureMessage: 'Failed to notify the provider about the canceled appointment:',
+        });
     }
 }
 

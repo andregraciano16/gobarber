@@ -1,4 +1,4 @@
-// Sobe a API compilada e testa cadastro, login, agendamento e cancelamento.
+// Sobe a API compilada e testa cadastro, login, agendamento, cancelamento e notificações.
 // Não chame /password/forgot aqui: o driver de e-mail padrão (ethereal) sai para a internet.
 import { spawn } from 'node:child_process';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -58,6 +58,16 @@ try {
     await expectOk(`/appointments/${id}/cancel`, { method: 'PATCH', headers }, 204);
     // O horário liberado pode ser agendado de novo.
     await expectOk('/appointments', appointment);
+    const session = post({ email: 'prestador@example.com', password: user.password });
+    const { token: providerToken } = await expectOk('/sessions', session);
+    const providerHeaders = { Authorization: `Bearer ${providerToken}` };
+    const notices = await expectOk('/notifications', { headers: providerHeaders });
+    if (notices.length !== 3) throw new Error(`Esperava 3 notificações, vieram ${notices.length}`);
+    const [{ id: noticeId }] = notices;
+    const read = post({ ids: [noticeId] }, providerHeaders);
+    await expectOk('/notifications/read', { ...read, method: 'PATCH' }, 204);
+    const unread = await expectOk('/notifications', { headers: providerHeaders });
+    if (unread.some(notice => notice.id === noticeId)) throw new Error('A notificação lida continua na lista');
 } catch (error) {
     console.error(error);
     console.error(`--- Log da API ---\n${log}`);

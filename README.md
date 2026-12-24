@@ -51,11 +51,13 @@
 
 - Os agendamentos do prestador no dia devem ser armazenados em cache.
 - As notificações do prestador devem ser armazenadas no Postgres (tabela `notifications`).
-- As notificações do prestador devem ser enviadas em tempo-real utilizando Socket.io.
+- O web consulta as notificações não lidas do prestador ao abrir, ao voltar à aba e a cada 60 s enquanto ela está visível.
 
 **RN**
 
 - A notificação deve ter um status de lida ou não lida para que o prestador possa controlar.
+- O aviso traz o nome do cliente no fim ("Novo agendamento para 29/12/2026 às 09:00: Ana Souza" ou "Agendamento de 29/12/2026 às 09:00 cancelado por: Ana Souza"), sem caracteres invisíveis e cortado em 40 caracteres; sem o nome, "Um cliente". Se o aviso falhar, o agendamento ou o cancelamento vale mesmo assim.
+- Cada usuário vê e marca como lidas só as próprias notificações. A lista traz as 50 não lidas mais recentes.
 - A agenda do prestador mostra apenas nome e foto dos clientes, sem e-mail nem outros dados pessoais.
 - A agenda também mostra os agendamentos cancelados. No mesmo horário, o ativo vem primeiro e depois os cancelados, do mais recente ao mais antigo.
 
@@ -84,7 +86,7 @@
 - O usuário não pode agendar serviço consigo mesmo.
 - Só o cliente cancela, até 2 horas antes do horário (exatamente 2 horas ainda vale), pelo relógio da API.
 - Cancelar libera o horário na hora, para o mesmo cliente ou para outro. O agendamento cancelado não volta a valer: é preciso agendar de novo.
-- Cancelar de novo não é erro e não avisa o prestador outra vez. Se o aviso ao prestador falhar, o cancelamento vale mesmo assim.
+- Cancelar de novo não é erro e não avisa o prestador outra vez.
 - Dias e horas seguem um fuso único, o do negócio (`APP_TIMEZONE`), qualquer que seja o fuso do servidor, do banco ou do aparelho do usuário. Só o dia marcado como "hoje" no calendário do web e do app ainda é o do aparelho.
 - A listagem de prestadores mostra apenas nome e foto, sem e-mail nem outros dados pessoais.
 
@@ -100,6 +102,8 @@ Todas exigem login.
 | `GET /appointments/me?year=&month=&day=` | Agenda do prestador no dia. `canceled_at` é `null` nos ativos |
 | `GET /providers/:providerId/month-availability?year=&month=` | Dias do mês com horário livre |
 | `GET /providers/:providerId/day-availability?year=&month=&day=` | Horários do dia |
+| `GET /notifications` | Até 50 notificações não lidas do usuário, da mais recente à mais antiga: `id`, `content` e `created_at` (ISO 8601 em UTC) |
+| `PATCH /notifications/read` | Marca como lidas as notificações do corpo `{"ids": [...]}` (1 a 50 UUIDs). 204 sem corpo, também se já estavam lidas; ids de outra pessoa ou inexistentes são ignorados |
 
 - `year` (1970 a 9999), `month` (1 a 12) e `day` são inteiros obrigatórios, uma vez cada, e o dia precisa existir no mês. Outros parâmetros são ignorados.
 - Os ids são UUIDs com hifens (sem chaves nem colchetes); maiúsculas são aceitas.
@@ -121,7 +125,7 @@ Quando uma consulta ao banco falha (erro 500), o log registra só o código, a t
 A cada pull request (e a cada push no `master`), o GitHub Actions roda, em dois jobs:
 
 - **Verificar:** checagem de tipos, lint, testes e build.
-- **Integração:** migrations num banco vazio, os testes do limite de tentativas e do cache com Redis real e a API compilada respondendo a cadastro, login, listagem de prestadores, agendamento e cancelamento.
+- **Integração:** migrations num banco vazio, os testes do limite de tentativas e do cache com Redis real e a API compilada respondendo a cadastro, login, listagem de prestadores, agendamento, cancelamento e notificações do prestador.
 
 O resultado vermelho avisa que algo falhou, mas não bloqueia o merge.
 

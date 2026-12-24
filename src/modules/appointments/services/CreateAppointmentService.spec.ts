@@ -80,7 +80,7 @@ describe('CreateAppointment', () => {
 
         expect(createNotification).toHaveBeenCalledWith({
             recipient_id: provider.id,
-            content: 'Novo agendamento para dia 10/05/2020 às 13:00h',
+            content: 'Novo agendamento para 10/05/2020 às 13:00: Um cliente',
         });
         const notification = await createNotification.mock.results[0].value;
         expect(notification.id).toMatch(
@@ -404,8 +404,8 @@ describe('CreateAppointment', () => {
         }
 
         expect(createNotification.mock.calls.map(([{ content }]) => content)).toEqual([
-            'Novo agendamento para dia 11/05/2020 às 08:00h',
-            'Novo agendamento para dia 11/05/2020 às 17:00h',
+            'Novo agendamento para 11/05/2020 às 08:00: Um cliente',
+            'Novo agendamento para 11/05/2020 às 17:00: Um cliente',
         ]);
     });
 
@@ -434,8 +434,10 @@ describe('CreateAppointment', () => {
         jest.spyOn(Date, 'now').mockImplementationOnce(() => {
             return new Date(2020, 4, 10, 12).getTime();
         });
-        const failure = new Error('mongo down');
-        jest.spyOn(fakeNotificationRepository, 'create').mockRejectedValueOnce(failure);
+        const log = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+        jest.spyOn(fakeNotificationRepository, 'create').mockRejectedValueOnce(
+            Object.assign(new Error('John Doe'), { name: 'QueryFailedError', code: '23503', parameters: ['John Doe'] }),
+        );
         const invalidate = jest.spyOn(fakeCacheProvider, 'invalidate');
 
         await expect(
@@ -444,11 +446,57 @@ describe('CreateAppointment', () => {
                 userId: 'user',
                 providerId: provider.id,
             }),
-        ).rejects.toBe(failure);
+        ).resolves.toHaveProperty('id');
+
+        expect(log.mock.calls).toEqual([
+            ['Failed to notify the provider about the new appointment:', 'QueryFailedError', '23503'],
+        ]);
 
         expect(invalidate).toHaveBeenCalledWith(
             providerAppointmentsCacheKey(provider.id, { year: 2020, month: 5, day: 10 }),
         );
+    });
+
+    it('should name the client in the notification', async () => {
+        jest.spyOn(Date, 'now').mockReturnValue(new Date(2020, 4, 10, 12).getTime());
+        const client = await fakeUsersRepository.create({
+            name: 'Maria Souza',
+            email: 'maria@example.com',
+            password: '123456',
+        });
+        const createNotification = jest.spyOn(fakeNotificationRepository, 'create');
+
+        await createAppointment.execute({ date: new Date(2020, 4, 10, 13), userId: client.id, providerId: provider.id });
+
+        expect(createNotification).toHaveBeenCalledWith({
+            recipient_id: provider.id,
+            content: 'Novo agendamento para 10/05/2020 às 13:00: Maria Souza',
+        });
+    });
+
+    it('should create and notify when searching for the client name fails', async () => {
+        jest.spyOn(Date, 'now').mockReturnValue(new Date(2020, 4, 10, 12).getTime());
+        const log = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+        const findById = fakeUsersRepository.findById.bind(fakeUsersRepository);
+        jest.spyOn(fakeUsersRepository, 'findById').mockImplementation(async id => {
+            if (id === 'user') {
+                throw Object.assign(new Error('John Doe'), { name: 'QueryFailedError', code: '57P01' });
+            }
+            return findById(id);
+        });
+        const createNotification = jest.spyOn(fakeNotificationRepository, 'create');
+
+        await expect(
+            createAppointment.execute({ date: new Date(2020, 4, 10, 13), userId: 'user', providerId: provider.id }),
+        ).resolves.toHaveProperty('id');
+
+        expect(createNotification).toHaveBeenCalledWith({
+            recipient_id: provider.id,
+            content: 'Novo agendamento para 10/05/2020 às 13:00: Um cliente',
+        });
+        expect(log.mock.calls).toEqual([
+            ['Failed to find the client name for the notification:', 'QueryFailedError', '57P01'],
+        ]);
     });
 
     it('should not be able to create an appointment with a non-existing provider', async () => {

@@ -12,6 +12,7 @@ import ICacheProvider from '@shared/container/providers/CacheProvider/models/ICa
 import IUserRepository from '@modules/users/repositories/IUserRepository';
 import IAttemptLimiterProvider from '@shared/container/providers/AttemptLimiterProvider/models/IAttemptLimiterProvider';
 import { bookingByUser } from '../utils/attempts';
+import notifyProvider from '../utils/notifyProvider';
 
 
 interface IRequest {
@@ -99,11 +100,14 @@ class CreateAppointmentService {
             }),
         );
 
-        const dateFormatted = format(appointmentDate, "dd/MM/yyyy 'às' HH:mm'h'");
-
-        await this.notificationRepository.create({
-            recipient_id: providerId,
-            content: `Novo agendamento para dia ${dateFormatted}` 
+        await notifyProvider({
+            userRepository: this.userRepository,
+            notificationRepository: this.notificationRepository,
+            providerId,
+            clientId: userId,
+            // O nome fica no fim: no começo, permitiria forjar a frase do aviso.
+            content: name => `Novo agendamento para ${format(appointmentDate, "dd/MM/yyyy 'às' HH:mm")}: ${name}`,
+            failureMessage: 'Failed to notify the provider about the new appointment:',
         });
 
         return appointment;

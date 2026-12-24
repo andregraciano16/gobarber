@@ -22,6 +22,8 @@ const protectedRoutes = [
     ['GET', '/providers'],
     ['GET', `/providers/${id}/month-availability`],
     ['GET', `/providers/${id}/day-availability`],
+    ['GET', '/notifications'],
+    ['PATCH', '/notifications/read'],
 ];
 
 describe('protected routes', () => {
