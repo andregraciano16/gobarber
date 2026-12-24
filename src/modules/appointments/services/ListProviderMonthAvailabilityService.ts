@@ -2,6 +2,7 @@ import { injectable, inject } from 'tsyringe';
 import { getDaysInMonth, getDate, isAfter } from 'date-fns';
 
 import IAppointmentsRepository from '../repositories/IAppointmentsRepository';
+import { formatDay } from '../utils/day';
 
 interface IRequest {
     providerId: string;
@@ -29,6 +30,7 @@ class ListProviderMonthAvailabilityService {
             year,
             month,
         });
+        const closedDays = await this.appointmentsRepository.findClosedDaysInMonth({ providerId, year, month });
 
         const numberOfDaysInMonth = getDaysInMonth(new Date(year, month - 1));
         const eachDays = Array.from(
@@ -44,7 +46,10 @@ class ListProviderMonthAvailabilityService {
             });
             return {
                 day,
-                available: isAfter(compareDate, new Date()) && appointmentsDay.length < 10,
+                available:
+                    isAfter(compareDate, new Date()) &&
+                    appointmentsDay.length < 10 &&
+                    !closedDays.includes(formatDay({ year, month, day })),
             };
         });
 

@@ -2,6 +2,7 @@ import { injectable, inject } from 'tsyringe';
 import { getHours, isAfter } from 'date-fns';
 
 import IAppointmentsRepository from '../repositories/IAppointmentsRepository';
+import { formatDay } from '../utils/day';
 
 interface IRequest {
     providerId: string;
@@ -32,6 +33,7 @@ class ListProviderDayAvailabilityService {
             month,
             day
         });
+        const isClosed = await this.appointmentsRepository.isDayClosed(providerId, formatDay({ year, month, day }));
 
         const hourStart = 8;
 
@@ -48,7 +50,7 @@ class ListProviderDayAvailabilityService {
             const compareDate = new Date(year, month -1, day, hour);
             return {
                 hour,
-                available: !appointmentsHour && isAfter(compareDate, currenceDate),
+                available: !isClosed && !appointmentsHour && isAfter(compareDate, currenceDate),
                 // Instante exato desta hora no fuso do negócio: é o que o cliente deve enviar ao agendar.
                 date: compareDate,
             };

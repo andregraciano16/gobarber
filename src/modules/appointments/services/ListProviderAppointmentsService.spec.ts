@@ -3,6 +3,8 @@ import ListProviderAppointmentsService from './ListProviderAppointmentsService';
 import User from '@modules/users/infra/typeorm/entities/User';
 import CreateAppointmentService from './CreateAppointmentService';
 import CancelAppointmentService from './CancelAppointmentService';
+import CloseDayService from './CloseDayService';
+import ReleaseAppointmentService from './ReleaseAppointmentService';
 import FakeNotificationRepository from '@modules/notifications/repositories/fakes/FakeNotificationRepository';
 import FakeUsersRepository from '@modules/users/repositories/fakes/FakeUsersRepository';
 import FakeCacheProvider from '@shared/container/providers/CacheProvider/fakes/FakeRedisCacheProvider';
@@ -46,8 +48,8 @@ describe('ListProviderAppointments', () => {
         });
 
         expect(appointments).toEqual([
-            { id: appointment1.id, date: appointment1.date, time: '08:00', canceled_at: null, canceled_by_provider: false, user: null },
-            { id: appointment2.id, date: appointment2.date, time: '09:00', canceled_at: null, canceled_by_provider: false, user: null },
+            { id: appointment1.id, date: appointment1.date, time: '08:00', canceled_at: null, canceled_by_provider: false, slot_released: false, user: null },
+            { id: appointment2.id, date: appointment2.date, time: '09:00', canceled_at: null, canceled_by_provider: false, slot_released: false, user: null },
         ]);
 
     });
@@ -73,7 +75,7 @@ describe('ListProviderAppointments', () => {
     it('should return only public data of the client, from the database and from the cache', async () => {
         const { id, date, user } = await createWithClient();
         const findAll = jest.spyOn(fakeAppointmentsRepository, 'findAllInDayFromProvider');
-        const expected = [{ id, date, time: '08:00', canceled_at: null, canceled_by_provider: false, user: { id: 'client', name: 'John Doe', avatar_url: user.avatarUrl } }];
+        const expected = [{ id, date, time: '08:00', canceled_at: null, canceled_by_provider: false, slot_released: false, user: { id: 'client', name: 'John Doe', avatar_url: user.avatarUrl } }];
 
         expect(await listProviderAppointmentsService.execute(day)).toEqual(expected);
         // O cache guarda JSON: a data volta como texto, igual à resposta HTTP.
@@ -128,6 +130,31 @@ describe('ListProviderAppointments', () => {
             [older, at(5)],
             [nextHour.id, null],
         ]);
+    });
+
+    it('should ignore lists cached before the released times were included', async () => {
+        const { id } = await createWithClient();
+        await fakeCacheProvider.save('provider-appointments:v3:America/Sao_Paulo:provider:2020-5-20', [{ id: 'old' }]);
+
+        expect(await listProviderAppointmentsService.execute(day)).toMatchObject([{ id, slot_released: false }]);
+    });
+
+    it('should tell which times were released, even with the day already cached', async () => {
+        jest.spyOn(Date, 'now').mockReturnValue(new Date(2020, 4, 20, 5).getTime());
+        const released = async () => (await listProviderAppointmentsService.execute(day)).map(item => item.slot_released);
+        const [first] = await Promise.all([8, 9].map(hour =>
+            fakeAppointmentsRepository.create({ providerId: 'provider', userId: 'client', date: new Date(2020, 4, 20, hour) }),
+        ));
+        await fakeAppointmentsRepository.cancelByProvider(first.id, 'provider', new Date());
+        expect(await released()).toEqual([false, false]);
+
+        await new ReleaseAppointmentService(fakeAppointmentsRepository, fakeCacheProvider)
+            .execute({ appointmentId: first.id, providerId: 'provider' });
+        expect(await released()).toEqual([true, false]);
+
+        await new CloseDayService(fakeAppointmentsRepository, new FakeNotificationRepository(), fakeCacheProvider, new FakeUsersRepository())
+            .execute({ providerId: 'provider', day: '2020-05-20' });
+        expect(await released()).toEqual([true, true]);
     });
 
     it('should tell who canceled, even with the day already cached', async () => {

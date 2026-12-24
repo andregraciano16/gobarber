@@ -79,6 +79,21 @@ describe('ListProviderDayAvailabilityService', () => {
         expect(await isAvailable()).toBe(false);
     });
 
+    it('should have no hour available on a closed day, keeping the instants', async () => {
+        const now = new Date(2020, 4, 20, 7);
+        jest.spyOn(Date, 'now').mockReturnValue(now.getTime());
+        const list = (day: number, providerId = 'user') =>
+            listProviderDayAvailability.execute({ providerId, year: 2020, month: 5, day });
+        const open = await list(20);
+        await fakeAppointmentsRepository.closeDay('user', '2020-05-20', now);
+
+        expect(open.every(({ available }) => available)).toBe(true);
+        expect(await list(20)).toEqual(open.map(hour => ({ ...hour, available: false })));
+        for (const others of [await list(21), await list(20, 'other')]) {
+            expect(others.every(({ available }) => available)).toBe(true);
+        }
+    });
+
     it('should return the exact instant of each hour in the business time zone', async () => {
         const availability = await listProviderDayAvailability.execute({
             providerId: 'user',

@@ -4,11 +4,13 @@ import IFindAllInMonthFromProviderDTO from '../dtos/IFindAllInMonthFromProviderD
 import IFindAllInDayFromProviderDTO from '../dtos/IFindAllInDayFromProviderDTO';
 
 // As consultas do prestador ignoram os cancelados pelo cliente, que liberam o horário, mas não os cancelados pelo próprio
-// prestador, que continuam ocupando; as do cliente ignoram os dois. Exceções: findById e os parâmetros que os incluem.
+// prestador, que continuam ocupando até serem liberados; as do cliente ignoram os dois. Exceções: findById e os parâmetros
+// que os incluem.
+// Os dias fechados ficam aqui porque são gravados junto com os agendamentos. São sempre texto, "yyyy-MM-dd" no fuso do negócio.
 export default interface IAppointmentsRepository {
 
     /**
-     * Rejeita com AppointmentAlreadyBookedError se o horário do prestador estiver ocupado e com
+     * Rejeita com AppointmentAlreadyBookedError se o horário do prestador estiver ocupado ou o dia fechado e com
      * UserAlreadyBookedError se o cliente já tiver. Se os dois tiverem, pode ser qualquer um dos erros.
      */
     create(data: ICreateAppointmentDTO): Promise<Appointment>;
@@ -20,6 +22,22 @@ export default interface IAppointmentsRepository {
 
     /** Como cancel, mas só se for do prestador; o horário continua ocupado. */
     cancelByProvider(id: string, providerId: string, canceledAt: Date): Promise<boolean>;
+
+    /** Libera o horário, só se for do prestador e tiver sido cancelado por ele. */
+    release(id: string, providerId: string): Promise<void>;
+
+    /**
+     * Fecha o dia e cancela, como o prestador, os ativos depois do instante: ou tudo, ou nada. Devolve os cancelados agora,
+     * em ordem de data. O horário deles fica livre: quem bloqueia é o dia. Depois disso, create recusa o dia até ele reabrir.
+     */
+    closeDay(providerId: string, day: string, now: Date): Promise<Pick<Appointment, 'userId' | 'date'>[]>;
+
+    reopenDay(providerId: string, day: string): Promise<void>;
+
+    isDayClosed(providerId: string, day: string): Promise<boolean>;
+
+    /** Em ordem. */
+    findClosedDaysInMonth(data: IFindAllInMonthFromProviderDTO): Promise<string[]>;
 
     findById(id: string): Promise<Appointment | undefined>;
 

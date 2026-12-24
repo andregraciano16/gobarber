@@ -2,6 +2,8 @@ import { IsNull, MoreThan, MoreThanOrEqual, QueryFailedError } from 'typeorm';
 
 import AppDataSource from '@shared/infra/typeorm/data-source';
 import AppError from '@shared/error/AppError';
+import Appointment from '../entities/Appointment';
+import ClosedDay from '../entities/ClosedDay';
 import AppointmentsRepository from './AppointmentsRepository';
 
 jest.mock('@shared/infra/typeorm/data-source', () => ({
@@ -9,9 +11,29 @@ jest.mock('@shared/infra/typeorm/data-source', () => ({
     default: { getRepository: jest.fn() },
 }));
 
-const ormRepository = {
-    create: jest.fn(data => ({ ...data })),
+// O construtor de consultas devolve ele mesmo a cada passo, até o execute ou o getRawMany.
+const queryBuilder = {
+    execute: jest.fn(),
+    getRawMany: jest.fn(),
+    ...Object.fromEntries(
+        ['insert', 'into', 'values', 'orIgnore', 'update', 'set', 'select', 'where', 'andWhere', 'orderBy', 'returning'].map(
+            step => [step, jest.fn().mockReturnThis()],
+        ),
+    ),
+} as Record<string, jest.Mock>;
+
+const manager = {
+    query: jest.fn(),
+    existsBy: jest.fn(),
     save: jest.fn(),
+    delete: jest.fn(),
+    createQueryBuilder: jest.fn(() => queryBuilder),
+    transaction: jest.fn(),
+};
+
+const ormRepository = {
+    manager,
+    create: jest.fn(data => ({ ...data })),
     findOne: jest.fn(),
     find: jest.fn(),
     update: jest.fn(),
@@ -36,18 +58,126 @@ describe('AppointmentsRepository', () => {
 
     beforeEach(() => {
         (AppDataSource.getRepository as jest.Mock).mockReturnValue(ormRepository);
+        manager.transaction.mockImplementation((_, run) => run(manager));
         appointmentsRepository = new AppointmentsRepository();
     });
 
-    it('should save and return the appointment', async () => {
+    const LOCK = ['SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', ['closed-day:provider:2020-05-10']];
+    const order = (...mocks: jest.Mock[]) => mocks.map(mock => mock.mock.invocationCallOrder[0]);
+
+    it('should lock the day, check that it is open and only then save, in the same transaction', async () => {
         const appointment = await appointmentsRepository.create(data);
 
         expect(appointment).toMatchObject(data);
-        expect(ormRepository.save).toHaveBeenCalledWith(appointment);
+        expect(manager.transaction).toHaveBeenCalledWith('READ COMMITTED', expect.any(Function));
+        expect(manager.query.mock.calls).toEqual([LOCK]);
+        expect(manager.existsBy.mock.calls).toEqual([[ClosedDay, { providerId: 'provider', day: '2020-05-10' }]]);
+        expect(manager.save.mock.calls).toEqual([[appointment]]);
+        const [locked, checked, saved] = order(manager.query, manager.existsBy, manager.save);
+        expect(locked).toBeLessThan(checked);
+        expect(checked).toBeLessThan(saved);
+    });
+
+    it('should lock and check the day in the business time zone', async () => {
+        // 23h de 10/05 em São Paulo, já dia 11 em UTC.
+        await appointmentsRepository.create({ ...data, date: new Date('2020-05-11T02:00:00.000Z') });
+
+        expect(manager.query.mock.calls).toEqual([LOCK]);
+        expect(manager.existsBy).toHaveBeenCalledWith(ClosedDay, { providerId: 'provider', day: '2020-05-10' });
+    });
+
+    it('should refuse a closed day as an already booked time, without saving', async () => {
+        manager.existsBy.mockResolvedValueOnce(true);
+
+        await expect(appointmentsRepository.create(data)).rejects.toMatchObject({
+            message: 'This appointment is already booked',
+            statusCode: 400,
+        });
+        expect(manager.save).not.toHaveBeenCalled();
+    });
+
+    it('should lock the day, close it and cancel the next active appointments, in the same transaction', async () => {
+        const now = new Date(2020, 4, 10, 12);
+        const at = (hour: number) => new Date(2020, 4, 10, hour);
+        queryBuilder.execute.mockResolvedValueOnce({}).mockResolvedValueOnce({
+            raw: [
+                { user_id: 'user', date: at(15) },
+                { user_id: null, date: at(13) },
+            ],
+        });
+
+        const canceled = await appointmentsRepository.closeDay('provider', '2020-05-10', now);
+
+        expect(canceled).toEqual([
+            { userId: null, date: at(13) },
+            { userId: 'user', date: at(15) },
+        ]);
+        expect(manager.transaction).toHaveBeenCalledWith('READ COMMITTED', expect.any(Function));
+        expect(manager.query.mock.calls).toEqual([LOCK]);
+        expect(queryBuilder.into).toHaveBeenCalledWith(ClosedDay);
+        expect(queryBuilder.values).toHaveBeenCalledWith({ providerId: 'provider', day: '2020-05-10' });
+        expect(queryBuilder.orIgnore).toHaveBeenCalled();
+        expect(queryBuilder.update).toHaveBeenCalledWith(Appointment);
+        expect(queryBuilder.set).toHaveBeenCalledWith({ canceledAt: now, canceledByProvider: true, slotReleased: true });
+        expect(queryBuilder.where).toHaveBeenCalledWith({ providerId: 'provider', date: MoreThan(now), canceledAt: IsNull() });
+        expect(queryBuilder.andWhere).toHaveBeenCalledWith(expect.stringContaining('to_char'), { day: '2020-05-10' });
+        const [locked, closed, updated] = order(manager.query, queryBuilder.insert, queryBuilder.update);
+        expect(locked).toBeLessThan(closed);
+        expect(closed).toBeLessThan(updated);
+    });
+
+    it('should let the transaction undo the closing when canceling fails', async () => {
+        const failure = databaseError('57014', '');
+        queryBuilder.execute.mockResolvedValueOnce({}).mockRejectedValueOnce(failure);
+
+        await expect(appointmentsRepository.closeDay('provider', '2020-05-10', new Date())).rejects.toBe(failure);
+        // Quem desfaz é a transação: a falha precisa sair de dentro dela.
+        await expect(manager.transaction.mock.results[0].value).rejects.toBe(failure);
+    });
+
+    it('should reopen, check and list the closed days as text', async () => {
+        const closedDay = { providerId: 'provider', day: '2020-05-10' };
+        manager.existsBy.mockResolvedValueOnce(true);
+        queryBuilder.getRawMany.mockResolvedValueOnce([{ day: '2020-05-10' }, { day: '2020-05-12' }]);
+
+        await appointmentsRepository.reopenDay('provider', '2020-05-10');
+        expect(await appointmentsRepository.isDayClosed('provider', '2020-05-10')).toBe(true);
+        expect(await appointmentsRepository.findClosedDaysInMonth({ providerId: 'provider', year: 2020, month: 5 })).toEqual([
+            '2020-05-10',
+            '2020-05-12',
+        ]);
+
+        expect(manager.delete.mock.calls).toEqual([[ClosedDay, closedDay]]);
+        expect(manager.existsBy.mock.calls).toEqual([[ClosedDay, closedDay]]);
+        expect(queryBuilder.select).toHaveBeenCalledWith(expect.stringContaining('to_char'), 'day');
+        expect(queryBuilder.orderBy).toHaveBeenCalledWith('closed.day');
+    });
+
+    it.each([
+        [2020, 5, '2020-05-01', '2020-06-01'],
+        [2020, 12, '2020-12-01', '2021-01-01'],
+        [9999, 12, '9999-12-01', '10000-01-01'],
+    ])('should search the closed days of %i/%i by a range', async (year, month, start, end) => {
+        queryBuilder.getRawMany.mockResolvedValueOnce([]);
+
+        await appointmentsRepository.findClosedDaysInMonth({ providerId: 'provider', year, month });
+
+        expect(queryBuilder.where).toHaveBeenCalledWith({ providerId: 'provider' });
+        expect(queryBuilder.andWhere.mock.calls).toEqual([
+            ['closed.day >= :start AND closed.day < :end', { start, end }],
+        ]);
+    });
+
+    it('should release only the time canceled by the provider', async () => {
+        await appointmentsRepository.release('id', 'provider');
+
+        expect(ormRepository.update.mock.calls).toEqual([
+            [{ id: 'id', providerId: 'provider', canceledByProvider: true, slotReleased: false }, { slotReleased: true }],
+        ]);
     });
 
     it('should translate the provider and date unique violation into an already booked error', async () => {
-        ormRepository.save.mockRejectedValueOnce(
+        manager.save.mockRejectedValueOnce(
             databaseError('23505', 'UniqueAppointmentProviderDate'),
         );
 
@@ -61,7 +191,7 @@ describe('AppointmentsRepository', () => {
     });
 
     it('should translate the user and date unique violation into a user already booked error', async () => {
-        ormRepository.save.mockRejectedValueOnce(
+        manager.save.mockRejectedValueOnce(
             databaseError('23505', 'UniqueAppointmentUserDate'),
         );
 
@@ -98,7 +228,7 @@ describe('AppointmentsRepository', () => {
         expect(ormRepository.findOne.mock.calls.map(([{ where }]) => where)).toEqual([
             [
                 { date, providerId, canceledAt: IsNull() },
-                { date, providerId, canceledByProvider: true },
+                { date, providerId, canceledByProvider: true, slotReleased: false },
             ],
             { id: 'id' },
         ]);
@@ -111,7 +241,7 @@ describe('AppointmentsRepository', () => {
         for (const { where } of [inMonth, inDay]) {
             expect(where).toEqual([
                 { providerId, date: expect.anything(), canceledAt: IsNull() },
-                { providerId, date: expect.anything(), canceledByProvider: true },
+                { providerId, date: expect.anything(), canceledByProvider: true, slotReleased: false },
             ]);
         }
         expect(agenda.where).toEqual([{ providerId, date: expect.anything() }]);
@@ -162,7 +292,7 @@ describe('AppointmentsRepository', () => {
         ['another code on the user constraint', databaseError('40001', 'UniqueAppointmentUserDate')],
         ['a non database error', new Error('connection lost')],
     ])('should rethrow %s unchanged', async (_, failure) => {
-        ormRepository.save.mockRejectedValueOnce(failure);
+        manager.save.mockRejectedValueOnce(failure);
 
         await expect(appointmentsRepository.create(data)).rejects.toBe(failure);
     });
