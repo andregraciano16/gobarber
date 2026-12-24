@@ -123,6 +123,18 @@ describe('ListProviderMonthAvailabilityService', () => {
         expect(await day20()).toEqual({ day: 20, available: true });
     });
 
+    it('should have only the closed days of the provider unavailable', async () => {
+        jest.useFakeTimers();
+        jest.setSystemTime(new Date(2020, 3, 30));
+        for (const [providerId, day] of [['user', '2020-05-01'], ['user', '2020-05-31'], ['user', '2020-06-02'], ['other', '2020-05-15']]) {
+            await fakeAppointmentsRepository.closeDay(providerId, day, new Date());
+        }
+
+        const availability = await listProviderMonthAvailability.execute({ providerId: 'user', year: 2020, month: 5 });
+
+        expect(availability.filter(({ available }) => !available).map(({ day }) => day)).toEqual([1, 31]);
+    });
+
     it('should keep the last day available until it ends in the business time zone', async () => {
         jest.useFakeTimers();
         const lastDay = async () => (await listProviderMonthAvailability.execute({ providerId: 'user', year: 2020, month: 5 }))[30];

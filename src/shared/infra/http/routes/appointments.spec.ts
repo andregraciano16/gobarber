@@ -112,6 +112,10 @@ describe('appointments routes', () => {
             status: 200,
             body: [{ id, cancelable: false, canceled_by_provider: true }],
         });
+        // Liberar o horário não muda nada para o cliente.
+        const before = await send('GET', '/appointments?include_canceled=true');
+        await appointments.release(id, provider.id);
+        expect(await send('GET', '/appointments?include_canceled=true')).toEqual(before);
     });
 
     it.each(['include_canceled=', 'include_canceled=1', 'include_canceled=true&include_canceled=true', 'include_canceled[]=true'])(
@@ -165,6 +169,100 @@ describe('appointments routes', () => {
         '[9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d]',
     ])('PATCH /appointments/%s/cancel should answer 400', async id => {
         expect(await send('PATCH', `/appointments/${id}/cancel`)).toMatchObject(invalid('params', 'id'));
+    });
+
+    it.each(['abc', '[9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d]'])('PATCH /appointments/%s/release should answer 400', async id => {
+        expect(await send('PATCH', `/appointments/${id}/release`)).toMatchObject(invalid('params', 'id'));
+    });
+
+    it('PATCH /appointments/:id/release should answer 204 without body to the provider and 404 to the others', async () => {
+        const { id } = await book(new Date(Date.now() + HOUR));
+        const release = (token: string) => send('PATCH', `/appointments/${id.toUpperCase()}/release`, { token });
+        const notFound = { status: 404, body: { status: 'error', message: 'Appointment not found' } };
+
+        expect(await release(provider.token)).toEqual({
+            status: 400,
+            body: { status: 'error', message: 'Only canceled appointments can be released' },
+        });
+        await appointments.cancelByProvider(id, provider.id, new Date());
+
+        for (const { token } of [client, other]) {
+            expect(await release(token)).toEqual(notFound);
+        }
+        expect(await release(provider.token)).toEqual({ status: 204, body: '' });
+        expect(await release(provider.token)).toEqual({ status: 204, body: '' });
+    });
+
+    describe('/closed-days', () => {
+        const date = new Date();
+        date.setDate(date.getDate() + 1);
+        date.setHours(12, 0, 0, 0);
+        const [year, month, dayOfMonth] = [date.getFullYear(), date.getMonth() + 1, date.getDate()];
+        const day = [year, month, dayOfMonth].map(part => String(part).padStart(2, '0')).join('-');
+        const closedDays = (query: string, token = provider.token) => send('GET', `/closed-days?${query}`, { token });
+
+        it('should close, refuse the booking, list, reopen and accept it again, only for who is logged in', async () => {
+            const bookDay = () => send('POST', '/appointments', { body: { providerId: provider.id, date } });
+            const unavailable = async () => {
+                const path = `/providers/${provider.id}`;
+                const hours = await send('GET', `${path}/day-availability?year=${year}&month=${month}&day=${dayOfMonth}`);
+                const days = await send('GET', `${path}/month-availability?year=${year}&month=${month}`);
+                return [
+                    hours.body.filter(({ available }: { available: boolean }) => !available).length,
+                    !days.body[dayOfMonth - 1].available,
+                ];
+            };
+            const { id } = await book(date);
+            const query = `year=${year}&month=${month}`;
+
+            for (let attempt = 0; attempt < 2; attempt += 1) {
+                expect(await send('PUT', `/closed-days/${day}`, { token: provider.token })).toEqual({ status: 204, body: '' });
+            }
+
+            expect(await closedDays(query)).toEqual({ status: 200, body: [day] });
+            expect(await closedDays(query, other.token)).toEqual({ status: 200, body: [] });
+            expect(await unavailable()).toEqual([10, true]);
+            expect(await bookDay()).toEqual({
+                status: 400,
+                body: { status: 'error', message: 'This appointment is already booked' },
+            });
+            const agenda = await send('GET', `/appointments/me?${query}&day=${dayOfMonth}`, { token: provider.token });
+            expect(agenda.body).toMatchObject([{ id, canceled_by_provider: true, slot_released: true }]);
+
+            for (let attempt = 0; attempt < 2; attempt += 1) {
+                expect(await send('DELETE', `/closed-days/${day}`, { token: provider.token })).toEqual({ status: 204, body: '' });
+            }
+
+            expect(await closedDays(query)).toEqual({ status: 200, body: [] });
+            expect(await unavailable()).toEqual([0, false]);
+            expect(await bookDay()).toMatchObject({ status: 200 });
+        });
+
+        it('should refuse to close a past day', async () => {
+            expect(await send('PUT', '/closed-days/2020-05-10')).toEqual({
+                status: 400,
+                body: { status: 'error', message: 'Past days cannot be closed' },
+            });
+        });
+
+        it.each([
+            '2026-02-30', '2027-02-29', '2026-13-01', '2026-00-10', '2026-12-00', '10000-01-01', '+010000-01-01', '1969-12-31',
+            '0000-01-01', '2026-1-1', '20261229', '29-12-2026', '2026-12-29T12:00:00Z', 'amanhã',
+        ])('should refuse the day %s', async text => {
+            for (const method of ['PUT', 'DELETE']) {
+                expect(await send(method, `/closed-days/${encodeURIComponent(text)}`)).toMatchObject(invalid('params', 'day'));
+            }
+        });
+
+        it('should refuse to close a day too far, but still reopen it', async () => {
+            for (const text of ['9999-12-31', '2096-02-29']) {
+                expect(await send('PUT', `/closed-days/${text}`)).toEqual({
+                    status: 400,
+                    body: { status: 'error', message: 'Days can only be closed up to 1 year ahead' },
+                });
+                expect(await send('DELETE', `/closed-days/${text}`)).toEqual({ status: 204, body: '' });
+            }
+        });
     });
 
     describe('spelling of the provider id', () => {
@@ -254,7 +352,13 @@ describe('appointments routes', () => {
     });
 
     it('should check the session before the parameters', async () => {
-        for (const [method, path] of [['PATCH', '/appointments/abc/cancel'], ['GET', '/appointments/me']]) {
+        for (const [method, path] of [
+            ['PATCH', '/appointments/abc/cancel'],
+            ['PATCH', '/appointments/abc/release'],
+            ['GET', '/appointments/me'],
+            ['GET', '/closed-days'],
+            ['PUT', '/closed-days/abc'],
+        ]) {
             expect(await send(method, path, { token: 'invalid' })).toMatchObject({ status: 401 });
         }
     });
@@ -285,7 +389,7 @@ describe('appointments routes', () => {
     );
 
     const dayPaths = ['/appointments/me', `/providers/${randomUUID()}/day-availability`];
-    const paths = [...dayPaths, `/providers/${randomUUID()}/month-availability`];
+    const paths = [...dayPaths, `/providers/${randomUUID()}/month-availability`, '/closed-days'];
 
     describe.each(paths)('GET %s', path => {
         it.each([

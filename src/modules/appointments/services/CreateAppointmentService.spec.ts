@@ -318,6 +318,27 @@ describe('CreateAppointment', () => {
         ).resolves.toMatchObject({ providerId: otherProvider.id });
     });
 
+    it('should refuse a closed day as an already booked time, until it reopens', async () => {
+        jest.spyOn(Date, 'now').mockReturnValue(new Date(2020, 4, 10, 12).getTime());
+        const book = (hour: number, day = 11) =>
+            createAppointment.execute({ date: new Date(2020, 4, day, hour), userId: 'user', providerId: provider.id });
+        const refused = { message: 'This appointment is already booked', statusCode: 400 };
+        const create = jest.spyOn(fakeAppointmentRepository, 'create');
+        await fakeAppointmentRepository.closeDay(provider.id, '2020-05-11', new Date(Date.now()));
+
+        await expect(book(8)).rejects.toMatchObject(refused);
+        await expect(book(17)).rejects.toMatchObject(refused);
+        expect(create).not.toHaveBeenCalled();
+        // O dia pode fechar depois da consulta prévia: a gravação também recusa.
+        jest.spyOn(fakeAppointmentRepository, 'isDayClosed').mockResolvedValueOnce(false);
+        await expect(book(8)).rejects.toMatchObject(refused);
+        expect(create).toHaveBeenCalledTimes(1);
+
+        await expect(book(8, 12)).resolves.toHaveProperty('id');
+        await fakeAppointmentRepository.reopenDay(provider.id, '2020-05-11');
+        await expect(book(8)).resolves.toHaveProperty('id');
+    });
+
     describe('limit of appointments per user', () => {
         // Um horário diferente a cada chamada: das 8h às 17h, em dias seguidos.
         const slot = (index: number) => new Date(2020, 4, 11 + Math.floor(index / 10), 8 + (index % 10));
@@ -347,12 +368,14 @@ describe('CreateAppointment', () => {
 
         it('should not count refused requests', async () => {
             await book(0, 'other-user');
+            await fakeAppointmentRepository.closeDay(provider.id, '2020-05-20', new Date(Date.now()));
+            const closedDay = new Date(2020, 4, 20, 13);
             const past = new Date(2020, 4, 9, 13);
             const closed = new Date(2020, 4, 11, 7);
 
             for (let attempt = 0; attempt < 25; attempt += 1) {
                 await expect(book(0)).rejects.toMatchObject({ statusCode: 400 });
-                for (const date of [past, closed]) {
+                for (const date of [past, closed, closedDay]) {
                     await expect(
                         createAppointment.execute({ date, userId: 'user', providerId: provider.id }),
                     ).rejects.toMatchObject({ statusCode: 400 });

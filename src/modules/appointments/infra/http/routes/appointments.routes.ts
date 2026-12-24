@@ -5,6 +5,7 @@ import ensureAuthenticated from '../../../../users/infra/http/middlewares/ensure
 import AppointmentsController from '../controllers/AppointmentsController';
 import ProviderAppointmentsController from '../controllers/ProviderAppointmentsController';
 import CanceledAppointmentsController from '../controllers/CanceledAppointmentsController';
+import ReleasedAppointmentsController from '../controllers/ReleasedAppointmentsController';
 import { dayQuery } from '../validations/calendarQuery';
 import uuid from '@shared/infra/http/validations/uuid';
 
@@ -15,6 +16,7 @@ appointmentsRouter.use(ensureAuthenticated);
 const appointmentsController = new AppointmentsController();
 const providerAppointmentsController = new ProviderAppointmentsController();
 const canceledAppointmentsController = new CanceledAppointmentsController();
+const releasedAppointmentsController = new ReleasedAppointmentsController();
 
 appointmentsRouter.get('/',
     celebrate({
@@ -50,6 +52,15 @@ appointmentsRouter.patch('/:id/cancel',
         }
     }),
     canceledAppointmentsController.update
+);
+
+appointmentsRouter.patch('/:id/release',
+    celebrate({
+        [Segments.PARAMS]: {
+            id: uuid,
+        }
+    }),
+    releasedAppointmentsController.update
 );
 
 export default appointmentsRouter;

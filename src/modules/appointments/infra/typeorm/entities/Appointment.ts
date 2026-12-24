@@ -14,10 +14,10 @@ export const UNIQUE_PROVIDER_DATE = 'UniqueAppointmentProviderDate';
 export const UNIQUE_USER_DATE = 'UniqueAppointmentUserDate';
 
 @Entity('appointments')
-// O cancelado pelo prestador continua ocupando o horário dele: ele cancelou porque não pode atender.
+// O cancelado pelo prestador continua ocupando o horário dele, até ser liberado: ele cancelou porque não pode atender.
 @Index(UNIQUE_PROVIDER_DATE, ['providerId', 'date'], {
     unique: true,
-    where: '"canceled_at" IS NULL OR "canceled_by_provider"',
+    where: '"canceled_at" IS NULL OR ("canceled_by_provider" AND NOT "slot_released")',
 })
 // Para o cliente, nenhum cancelado ocupa o horário.
 @Index(UNIQUE_USER_DATE, ['userId', 'date'], { unique: true, where: '"canceled_at" IS NULL' })
@@ -52,6 +52,10 @@ class Appointment {
 
     @Column({ name: 'canceled_by_provider', type: 'boolean', default: false })
     canceledByProvider: boolean;
+
+    // Só nos cancelados pelo prestador: o horário voltou a ficar livre.
+    @Column({ name: 'slot_released', type: 'boolean', default: false })
+    slotReleased: boolean;
 
     @CreateDateColumn({ name: 'created_at' })
     createdAt: Date;

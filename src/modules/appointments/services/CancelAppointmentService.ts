@@ -8,6 +8,7 @@ import ICacheProvider from '@shared/container/providers/CacheProvider/models/ICa
 import providerAppointmentsCacheKey from '../utils/providerAppointmentsCacheKey';
 import { CANCELLATION_DEADLINE_HOURS, isCancelable } from '../utils/cancellationDeadline';
 import notifyAppointment, { UNKNOWN_CLIENT } from '../utils/notifyAppointment';
+import notifyCanceledByProvider from '../utils/notifyCanceledByProvider';
 import IUserRepository from '@modules/users/repositories/IUserRepository';
 
 interface IRequest {
@@ -76,28 +77,22 @@ class CancelAppointmentService {
             }),
         );
 
-        // O cliente foi excluído.
-        if (!clientId) {
+        const repositories = {
+            userRepository: this.userRepository,
+            notificationRepository: this.notificationRepository,
+        };
+
+        if (!byClient) {
+            await notifyCanceledByProvider({ ...repositories, providerId, clientId, date });
             return;
         }
 
-        const formattedDate = format(date, "dd/MM/yyyy 'às' HH:mm");
-
         await notifyAppointment({
-            userRepository: this.userRepository,
-            notificationRepository: this.notificationRepository,
+            ...repositories,
+            recipientId: providerId,
             authorId: userId,
-            ...(byClient
-                ? {
-                    recipientId: providerId,
-                    content: name => `Agendamento de ${formattedDate} cancelado por: ${name || UNKNOWN_CLIENT}`,
-                    failureMessage: 'Failed to notify the provider about the canceled appointment:',
-                }
-                : {
-                    recipientId: clientId,
-                    content: name => `Seu horário de ${formattedDate} foi cancelado pelo cabeleireiro${name && `: ${name}`}`,
-                    failureMessage: 'Failed to notify the client about the canceled appointment:',
-                }),
+            content: name => `Agendamento de ${format(date, "dd/MM/yyyy 'às' HH:mm")} cancelado por: ${name || UNKNOWN_CLIENT}`,
+            failureMessage: 'Failed to notify the provider about the canceled appointment:',
         });
     }
 }

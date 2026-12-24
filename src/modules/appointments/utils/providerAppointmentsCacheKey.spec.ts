@@ -11,7 +11,7 @@ describe('providerAppointmentsCacheKey', () => {
 
     it('should identify the time zone, the provider and the day', () => {
         expect(providerAppointmentsCacheKey('provider', day)).toBe(
-            'provider-appointments:v3:America/Sao_Paulo:provider:2020-5-20',
+            'provider-appointments:v4:America/Sao_Paulo:provider:2020-5-20',
         );
     });
 

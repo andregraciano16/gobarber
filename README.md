@@ -47,6 +47,8 @@
 - O pestador deve receber uma notificação sempre que houver um novo agendamento ou um cancelamento.
 - O prestador deve poder listar todas as notificações não lidas.
 - O prestador deve poder cancelar um agendamento da própria agenda.
+- O prestador deve poder liberar um horário que cancelou.
+- O prestador deve poder fechar um dia inteiro, reabri-lo e listar os dias fechados de um mês.
 
 **RNF**
 
@@ -59,11 +61,13 @@
 - A notificação deve ter um status de lida ou não lida para que o prestador possa controlar.
 - O aviso traz o nome do cliente no fim ("Novo agendamento para 29/12/2026 às 09:00: Ana Souza" ou "Agendamento de 29/12/2026 às 09:00 cancelado por: Ana Souza"), sem caracteres invisíveis e cortado em 40 caracteres; sem o nome, "Um cliente". Se o aviso falhar, o agendamento ou o cancelamento vale mesmo assim.
 - O prestador cancela até o início do horário, pelo relógio da API; dali em diante, não.
-- Cancelado pelo prestador, o horário continua ocupado: ninguém o agenda, nem o mesmo cliente. O sistema não o libera; se foi engano, veja [Liberar um horário](#liberar-um-horário-cancelado-pelo-prestador).
+- Cancelado pelo prestador, o horário continua ocupado: ninguém o agenda, nem o mesmo cliente. O prestador pode liberá-lo até o início do horário; aí ele fica livre para qualquer cliente. O agendamento continua cancelado, e nada muda na lista do cliente.
+- O prestador fecha de hoje até o mesmo dia do ano seguinte (em 29/02, até 28/02), no fuso do negócio. O dia fechado não aceita agendamentos, e os ativos que ainda não começaram são cancelados como se ele cancelasse um a um, com um aviso por agendamento. Os já iniciados ficam. Se o fechamento falhar no meio, nada muda. Se a API cair depois de fechar e antes de avisar todos, os avisos que faltavam se perdem.
+- Reabrir não traz de volta os agendamentos cancelados. Os horários que o fechamento cancelou ficam livres; os que o prestador cancelou um a um continuam ocupados até ele liberar.
 - O cliente é avisado: "Seu horário de 29/12/2026 às 14:00 foi cancelado pelo cabeleireiro: Ana" (sem o nome, a frase termina em "cabeleireiro"). O nome e a falha do aviso seguem as regras acima. Se o cliente foi excluído, não há aviso.
 - Cada usuário vê e marca como lidas só as próprias notificações. A lista traz as 50 não lidas mais recentes.
 - A agenda do prestador mostra apenas nome e foto dos clientes, sem e-mail nem outros dados pessoais.
-- A agenda também mostra os agendamentos cancelados e diz quais foram cancelados pelo prestador. No mesmo horário, o ativo vem primeiro e depois os cancelados, do mais recente ao mais antigo.
+- A agenda também mostra os agendamentos cancelados e diz quais foram cancelados pelo prestador e quais desses tiveram o horário liberado. No mesmo horário, o ativo vem primeiro e depois os cancelados, do mais recente ao mais antigo.
 
 # Agendamento de serviço
 
@@ -85,7 +89,7 @@
 
 - Cada agendamento deve durar 1h exatamente.
 - Os agendamentos devem estar disponíveis entre 8h às 18h (Primeiro às 8h, último às 17h).
-- O usuário não pode agendar em um horário já ocupado.
+- O usuário não pode agendar em um horário já ocupado nem em um dia fechado pelo prestador. A mensagem é a mesma nos dois casos.
 - O usuário não pode ter dois agendamentos no mesmo horário, mesmo com prestadores diferentes.
 - O usuário não pode agendar em um horário que já passou.
 - O usuário não pode agendar serviço consigo mesmo.
@@ -106,13 +110,18 @@ Todas exigem login.
 | `GET /appointments?include_canceled=true` | O mesmo, mais os cancelados pelo prestador desde o início do dia de hoje, com `cancelable` falso. Cada item ganha `canceled_by_provider`. `false` equivale a não enviar o parâmetro |
 | `POST /appointments` | Cria o agendamento. `providerId` e `date` são obrigatórios |
 | `PATCH /appointments/:id/cancel` | 204 sem corpo, também se já estava cancelado; 404 se não existe ou se quem pede não é o cliente nem o prestador dele; 400 fora do prazo de quem pede |
-| `GET /appointments/me?year=&month=&day=` | Agenda do prestador no dia. `canceled_at` é `null` nos ativos, e `canceled_by_provider` diz se foi o prestador que cancelou |
-| `GET /providers/:providerId/month-availability?year=&month=` | Dias do mês com horário livre |
-| `GET /providers/:providerId/day-availability?year=&month=&day=` | Horários do dia |
+| `PATCH /appointments/:id/release` | Libera o horário que o prestador cancelou. 204 sem corpo, também se já estava livre (liberado antes ou cancelado pelo cliente); 404 se não existe ou se quem pede não é o prestador dele; 400 se está ativo ou se o horário já começou |
+| `GET /appointments/me?year=&month=&day=` | Agenda do prestador no dia. `canceled_at` é `null` nos ativos, `canceled_by_provider` diz se foi o prestador que cancelou, e `slot_released`, se ele liberou o horário ou se o cancelamento veio do fechamento do dia |
+| `GET /closed-days?year=&month=` | Dias que o usuário fechou no mês, em ordem: `["2026-12-29", ...]` |
+| `PUT /closed-days/:day` | Fecha o dia ("yyyy-MM-dd") na agenda de quem pede. 204 sem corpo, também se já estava fechado, sem avisar de novo; 400 se o dia já passou ou está a mais de 1 ano |
+| `DELETE /closed-days/:day` | Reabre o dia. 204 sem corpo, também se já estava aberto |
+| `GET /providers/:providerId/month-availability?year=&month=` | Dias do mês com horário livre; os fechados vêm indisponíveis |
+| `GET /providers/:providerId/day-availability?year=&month=&day=` | Horários do dia; no dia fechado, os 10 vêm indisponíveis |
 | `GET /notifications` | Até 50 notificações não lidas do usuário, da mais recente à mais antiga: `id`, `content` e `created_at` (ISO 8601 em UTC) |
 | `PATCH /notifications/read` | Marca como lidas as notificações do corpo `{"ids": [...]}` (1 a 50 UUIDs). 204 sem corpo, também se já estavam lidas; ids de outra pessoa ou inexistentes são ignorados |
 
 - `year` (1970 a 9999), `month` (1 a 12) e `day` são inteiros obrigatórios, uma vez cada, e o dia precisa existir no mês. Outros parâmetros são ignorados.
+- `:day` segue os mesmos limites, e o dia também precisa existir.
 - Os ids são UUIDs com hifens (sem chaves nem colchetes); maiúsculas são aceitas.
 - Acima de 20 agendamentos por hora, `POST /appointments` responde 429 (veja [Limite de tentativas](#limite-de-tentativas)).
 - Dados inválidos respondem 400 com `"message":"Validation failed"` e o campo em `validation`; JSON malformado, 400 com `Invalid JSON`.
@@ -132,7 +141,7 @@ Quando uma consulta ao banco falha (erro 500), o log registra só o código, a t
 A cada pull request (e a cada push no `master`), o GitHub Actions roda, em dois jobs:
 
 - **Verificar:** checagem de tipos, lint, testes e build.
-- **Integração:** migrations num banco vazio, os testes do limite de tentativas e do cache com Redis real e a API compilada respondendo a cadastro, login, listagem de prestadores, agendamento, cancelamento (pelo cliente e pelo prestador) e notificações.
+- **Integração:** migrations num banco vazio, os testes do limite de tentativas e do cache com Redis real e a API compilada respondendo a cadastro, login, listagem de prestadores, agendamento, cancelamento (pelo cliente e pelo prestador), liberação de horário, fechamento de dia (também simultâneo a agendamentos) e notificações.
 
 O resultado vermelho avisa que algo falhou, mas não bloqueia o merge.
 
@@ -198,18 +207,26 @@ Para voltar à versão anterior:
 4. Rode `yarn migration:revert` (se esta for a última migration).
 5. Suba a API antiga.
 
+**Implantação do fechamento de dias** (`AddClosedDaysAndSlotReleased`), nesta ordem:
+
+1. Pare a API.
+2. Rode `yarn migration:run`. Os horários cancelados pelos prestadores continuam ocupados.
+3. Suba a API nova. O app e o web anteriores continuam funcionando com ela.
+4. Publique o web. O app não muda.
+
+Não misture as versões da API e do banco, nem deixe instâncias antigas rodando: a API antiga com o banco novo aceita agendamentos em dias fechados; a API nova com o banco antigo responde 500 a tudo que envolve agendamentos.
+
+Para voltar à versão anterior:
+
+1. Volte o web, para ninguém mais fechar dias nem liberar horários.
+2. Pare a API.
+3. Se há dias fechados de hoje em diante ou horários liberados (inclusive os que o fechamento cancelou e os que já passaram), `yarn migration:revert` aborta sem alterar nada e mostra os comandos. Faça um backup antes de rodá-los:
+   - Dias fechados: voltariam a aceitar agendamentos. Combine com os prestadores (o sistema não os avisa) e apague-os.
+   - Horários liberados: voltariam a ficar ocupados. O comando os mantém livres, mas os agendamentos passam a constar como cancelados pelo cliente e somem da lista dele.
+4. Rode `yarn migration:revert` (se esta for a última migration). Os dias fechados que já passaram são apagados com a tabela.
+5. Suba a API antiga.
+
 Para usar outro banco (por exemplo, um banco descartável de testes), sobrescreva a variável: `DB_NAME=outro_banco yarn migration:run`.
-
-## Liberar um horário cancelado pelo prestador
-
-Para um cancelamento por engano ou um agendamento abusivo, libere só aquele horário no banco, pelo id do agendamento:
-
-```sql
-UPDATE appointments SET canceled_by_provider = false WHERE id = '...' AND canceled_by_provider;
-```
-
-- O horário fica livre na hora para qualquer cliente. O agendamento continua cancelado, mas passa a constar como cancelado pelo cliente e some da lista dele.
-- A agenda do prestador em cache pode mostrar a situação antiga por até 1 hora; reiniciar a API limpa o cache.
 
 ## Variáveis de ambiente
 
@@ -303,7 +320,7 @@ Sempre ligado, independente de `RATE_LIMIT_ENABLED`. Os números ficam em `src/c
 - Todo pedido de recuperação conta para o IP, inclusive os que já passaram do limite do e-mail.
 - No cadastro contam os sucessos e os e-mails repetidos (corpo inválido não conta).
 - Na troca de e-mail contam as trocas aceitas e os e-mails repetidos, só depois de a senha atual conferir (senha errada entra nos limites de senha). Mudar nome, senha, foto ou só a caixa do e-mail não conta.
-- No agendamento conta só o pedido que chega à gravação: o recusado por dado inválido ou horário já ocupado não conta. Cancelar não tem limite, não conta e não devolve a vaga.
+- No agendamento conta só o pedido que chega à gravação: o recusado por dado inválido, horário já ocupado ou dia fechado não conta. Cancelar, liberar um horário e fechar um dia não têm limite, não contam e não devolvem a vaga.
 - Os limites do cadastro e da troca de e-mail só reduzem o ritmo: as respostas ainda revelam se o e-mail já existe.
 - IPv6 é agrupado por /64. As chaves do Redis (`attempts:*`) expiram sozinhas; as dos limites por IP contêm o IP, e nenhuma contém o e-mail legível.
 - Com o Redis fora do ar, a contagem continua na memória de cada processo, com os mesmos números, e um aviso é registrado no máximo uma vez por minuto.

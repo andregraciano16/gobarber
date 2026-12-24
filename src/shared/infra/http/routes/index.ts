@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import appointmentsRouter from '@modules/appointments/infra/http/routes/appointments.routes';
+import closedDaysRouter from '@modules/appointments/infra/http/routes/closedDays.routes';
 import usersRouter from '@modules/users/infra/http/routes/users.routes';
 import sessionsRouter from '@modules/users/infra/http/routes/sessions.routes';
 import passwordRouter from '@modules/users/infra/http/routes/password.routes';
@@ -10,6 +11,7 @@ import notificationsRouter from '@modules/notifications/infra/http/routes/notifi
 const routes = Router();
 
 routes.use('/appointments', appointmentsRouter);
+routes.use('/closed-days', closedDaysRouter);
 routes.use('/users', usersRouter);
 routes.use('/sessions', sessionsRouter);
 routes.use('/password', passwordRouter);

@@ -5,12 +5,16 @@ import UserAlreadyBookedError from '@modules/appointments/errors/UserAlreadyBook
 import ICreateAppointmentDTO from '@modules/appointments/dtos/ICreateAppointmentDTO';
 import IFindAllInMonthFromProviderDTO from '../../dtos/IFindAllInMonthFromProviderDTO';
 import IFindAllInDayFromProviderDTO from '../../dtos/IFindAllInDayFromProviderDTO';
+import { formatDay } from '../../utils/day';
 
 import { randomUUID } from 'crypto';
-import { compareAsc, getDate, getMonth, getYear, isAfter, isBefore, isEqual } from 'date-fns';
+import { compareAsc, format, getDate, getMonth, getYear, isAfter, isBefore, isEqual } from 'date-fns';
 
-// O cancelado pelo prestador continua ocupando o horário dele.
-const isOccupying = ({ canceledAt, canceledByProvider }: Appointment) => !canceledAt || canceledByProvider;
+// O cancelado pelo prestador continua ocupando o horário dele, até ser liberado.
+const isOccupying = ({ canceledAt, canceledByProvider, slotReleased }: Appointment) =>
+    !canceledAt || (canceledByProvider && !slotReleased);
+
+const dayOf = (date: Date) => format(date, 'yyyy-MM-dd');
 
 // No mesmo horário, o ativo (sem data de cancelamento) vem primeiro e depois o cancelado mais recente.
 const compareByDate = (a: Appointment, b: Appointment) =>
@@ -19,6 +23,8 @@ const compareByDate = (a: Appointment, b: Appointment) =>
 class AppointmentsRepository implements IAppointmentRepository {
 
     private appointments: Appointment[] = [];
+
+    private closedDays: Array<{ providerId: string; day: string }> = [];
 
     // Como o banco, devolve uma cópia: o que outra requisição grava depois não aparece nela.
     public async findById(id: string): Promise<Appointment | undefined> {
@@ -83,7 +89,7 @@ class AppointmentsRepository implements IAppointmentRepository {
             isOccupying(appointment),
         );
 
-        if (alreadyBooked) {
+        if (alreadyBooked || this.isClosed(providerId, dayOf(date))) {
             throw new AppointmentAlreadyBookedError();
         }
 
@@ -99,7 +105,15 @@ class AppointmentsRepository implements IAppointmentRepository {
 
         const appointment = new Appointment();
 
-        Object.assign(appointment, { id: randomUUID(), date, providerId, userId, canceledAt: null, canceledByProvider: false });
+        Object.assign(appointment, {
+            id: randomUUID(),
+            date,
+            providerId,
+            userId,
+            canceledAt: null,
+            canceledByProvider: false,
+            slotReleased: false,
+        });
 
         this.appointments.push(appointment);
 
@@ -136,6 +150,57 @@ class AppointmentsRepository implements IAppointmentRepository {
         Object.assign(active, { canceledAt, canceledByProvider: true });
 
         return true;
+    }
+
+    public async release(id: string, providerId: string): Promise<void> {
+        const canceled = this.appointments.find(
+            appointment => appointment.id === id &&
+            appointment.providerId === providerId &&
+            appointment.canceledByProvider,
+        );
+
+        if (canceled) {
+            canceled.slotReleased = true;
+        }
+    }
+
+    public async closeDay(providerId: string, day: string, now: Date): Promise<Pick<Appointment, 'userId' | 'date'>[]> {
+        if (!this.isClosed(providerId, day)) {
+            this.closedDays.push({ providerId, day });
+        }
+
+        const canceled = this.appointments.filter(
+            appointment => appointment.providerId === providerId &&
+            dayOf(appointment.date) === day &&
+            isAfter(appointment.date, now) &&
+            !appointment.canceledAt,
+        );
+
+        canceled.forEach(appointment =>
+            Object.assign(appointment, { canceledAt: now, canceledByProvider: true, slotReleased: true }),
+        );
+
+        return canceled.sort(compareByDate).map(({ userId, date }) => ({ userId, date }));
+    }
+
+    public async reopenDay(providerId: string, day: string): Promise<void> {
+        this.closedDays = this.closedDays.filter(closed => closed.providerId !== providerId || closed.day !== day);
+    }
+
+    public async isDayClosed(providerId: string, day: string): Promise<boolean> {
+        return this.isClosed(providerId, day);
+    }
+
+    public async findClosedDaysInMonth({ providerId, month, year }: IFindAllInMonthFromProviderDTO): Promise<string[]> {
+        const firstDay = formatDay({ year, month, day: 1 });
+        return this.closedDays
+            .filter(closed => closed.providerId === providerId && closed.day.slice(0, 7) === firstDay.slice(0, 7))
+            .map(({ day }) => day)
+            .sort();
+    }
+
+    private isClosed(providerId: string, day: string): boolean {
+        return this.closedDays.some(closed => closed.providerId === providerId && closed.day === day);
     }
 }
 

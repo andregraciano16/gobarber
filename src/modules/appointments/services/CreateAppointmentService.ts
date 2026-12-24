@@ -63,7 +63,11 @@ class CreateAppointmentService {
             providerId,
         );
 
-        if (findAppointmentInSameDate) {
+        // Dia fechado: a mesma resposta do horário ocupado, que o app já trata.
+        if (
+            findAppointmentInSameDate ||
+            (await this.appointmentsRepository.isDayClosed(providerId, format(appointmentDate, 'yyyy-MM-dd')))
+        ) {
             throw new AppointmentAlreadyBookedError();
         }
 
