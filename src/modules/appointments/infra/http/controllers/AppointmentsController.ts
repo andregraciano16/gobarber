@@ -7,10 +7,11 @@ import ListUserAppointmentsService from '../../../services/ListUserAppointmentsS
 export default class AppointmentsController {
     public async index(request: Request, response: Response): Promise<Response> {
         const userId = request.user.id;
+        const includeCanceled = request.query.include_canceled === 'true';
 
         const listUserAppointments = container.resolve(ListUserAppointmentsService);
 
-        const appointments = await listUserAppointments.execute({ userId });
+        const appointments = await listUserAppointments.execute({ userId, includeCanceled });
         return response.json(appointments);
     }
 

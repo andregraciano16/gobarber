@@ -46,6 +46,7 @@
 - O usuário deve poder listar seus agendamentos em um dia específicos.
 - O pestador deve receber uma notificação sempre que houver um novo agendamento ou um cancelamento.
 - O prestador deve poder listar todas as notificações não lidas.
+- O prestador deve poder cancelar um agendamento da própria agenda.
 
 **RNF**
 
@@ -57,9 +58,12 @@
 
 - A notificação deve ter um status de lida ou não lida para que o prestador possa controlar.
 - O aviso traz o nome do cliente no fim ("Novo agendamento para 29/12/2026 às 09:00: Ana Souza" ou "Agendamento de 29/12/2026 às 09:00 cancelado por: Ana Souza"), sem caracteres invisíveis e cortado em 40 caracteres; sem o nome, "Um cliente". Se o aviso falhar, o agendamento ou o cancelamento vale mesmo assim.
+- O prestador cancela até o início do horário, pelo relógio da API; dali em diante, não.
+- Cancelado pelo prestador, o horário continua ocupado: ninguém o agenda, nem o mesmo cliente. O sistema não o libera; se foi engano, veja [Liberar um horário](#liberar-um-horário-cancelado-pelo-prestador).
+- O cliente é avisado: "Seu horário de 29/12/2026 às 14:00 foi cancelado pelo cabeleireiro: Ana" (sem o nome, a frase termina em "cabeleireiro"). O nome e a falha do aviso seguem as regras acima. Se o cliente foi excluído, não há aviso.
 - Cada usuário vê e marca como lidas só as próprias notificações. A lista traz as 50 não lidas mais recentes.
 - A agenda do prestador mostra apenas nome e foto dos clientes, sem e-mail nem outros dados pessoais.
-- A agenda também mostra os agendamentos cancelados. No mesmo horário, o ativo vem primeiro e depois os cancelados, do mais recente ao mais antigo.
+- A agenda também mostra os agendamentos cancelados e diz quais foram cancelados pelo prestador. No mesmo horário, o ativo vem primeiro e depois os cancelados, do mais recente ao mais antigo.
 
 # Agendamento de serviço
 
@@ -71,6 +75,7 @@
 - O usuário deve poder realizar um novo agendamento com um prestador.
 - O usuário deve poder listar seus próximos agendamentos.
 - O usuário deve poder cancelar um agendamento seu.
+- O usuário deve ser avisado quando o prestador cancelar.
 
 **RNF**
 
@@ -84,9 +89,10 @@
 - O usuário não pode ter dois agendamentos no mesmo horário, mesmo com prestadores diferentes.
 - O usuário não pode agendar em um horário que já passou.
 - O usuário não pode agendar serviço consigo mesmo.
-- Só o cliente cancela, até 2 horas antes do horário (exatamente 2 horas ainda vale), pelo relógio da API.
-- Cancelar libera o horário na hora, para o mesmo cliente ou para outro. O agendamento cancelado não volta a valer: é preciso agendar de novo.
-- Cancelar de novo não é erro e não avisa o prestador outra vez.
+- O cliente cancela até 2 horas antes do horário (exatamente 2 horas ainda vale), pelo relógio da API. A regra do prestador está no [Painel do prestador](#painel-do-prestador).
+- Cancelado pelo cliente, o horário é liberado na hora, para ele ou para outro. O agendamento cancelado não volta a valer: é preciso agendar de novo.
+- Cancelado pelo prestador, o cliente pode agendar com outro prestador na mesma hora.
+- Cancelar de novo não é erro, não gera outro aviso e não muda quem cancelou. Se cliente e prestador cancelarem ao mesmo tempo, vale o primeiro.
 - Dias e horas seguem um fuso único, o do negócio (`APP_TIMEZONE`), qualquer que seja o fuso do servidor, do banco ou do aparelho do usuário. Só o dia marcado como "hoje" no calendário do web e do app ainda é o do aparelho.
 - A listagem de prestadores mostra apenas nome e foto, sem e-mail nem outros dados pessoais.
 
@@ -97,9 +103,10 @@ Todas exigem login.
 | Rota | Resposta |
 | --- | --- |
 | `GET /appointments` | Próximos agendamentos ativos do cliente, do mais próximo ao mais distante: `id`, `date` (ISO 8601 em UTC), `local_date` ("yyyy-MM-dd") e `time` ("HH:mm") no fuso do negócio, `cancelable` (ainda está no prazo) e `provider` (`id`, `name` e `avatar_url`, ou `null` se foi excluído) |
+| `GET /appointments?include_canceled=true` | O mesmo, mais os cancelados pelo prestador desde o início do dia de hoje, com `cancelable` falso. Cada item ganha `canceled_by_provider`. `false` equivale a não enviar o parâmetro |
 | `POST /appointments` | Cria o agendamento. `providerId` e `date` são obrigatórios |
-| `PATCH /appointments/:id/cancel` | 204 sem corpo, também se já estava cancelado; 404 se não existe ou é de outra pessoa (inclusive para o prestador); 400 fora do prazo |
-| `GET /appointments/me?year=&month=&day=` | Agenda do prestador no dia. `canceled_at` é `null` nos ativos |
+| `PATCH /appointments/:id/cancel` | 204 sem corpo, também se já estava cancelado; 404 se não existe ou se quem pede não é o cliente nem o prestador dele; 400 fora do prazo de quem pede |
+| `GET /appointments/me?year=&month=&day=` | Agenda do prestador no dia. `canceled_at` é `null` nos ativos, e `canceled_by_provider` diz se foi o prestador que cancelou |
 | `GET /providers/:providerId/month-availability?year=&month=` | Dias do mês com horário livre |
 | `GET /providers/:providerId/day-availability?year=&month=&day=` | Horários do dia |
 | `GET /notifications` | Até 50 notificações não lidas do usuário, da mais recente à mais antiga: `id`, `content` e `created_at` (ISO 8601 em UTC) |
@@ -125,7 +132,7 @@ Quando uma consulta ao banco falha (erro 500), o log registra só o código, a t
 A cada pull request (e a cada push no `master`), o GitHub Actions roda, em dois jobs:
 
 - **Verificar:** checagem de tipos, lint, testes e build.
-- **Integração:** migrations num banco vazio, os testes do limite de tentativas e do cache com Redis real e a API compilada respondendo a cadastro, login, listagem de prestadores, agendamento, cancelamento e notificações do prestador.
+- **Integração:** migrations num banco vazio, os testes do limite de tentativas e do cache com Redis real e a API compilada respondendo a cadastro, login, listagem de prestadores, agendamento, cancelamento (pelo cliente e pelo prestador) e notificações.
 
 O resultado vermelho avisa que algo falhou, mas não bloqueia o merge.
 
@@ -173,7 +180,36 @@ Para voltar à versão anterior:
 3. Rode `yarn migration:revert` (se esta for a última migration).
 4. Suba a API antiga. O web novo pode ficar; o app novo mostra erro ao listar e ao cancelar, então volte-o também.
 
+**Implantação do cancelamento pelo prestador** (`AddCanceledByProviderToAppointments`), nesta ordem:
+
+1. Pare a API.
+2. Rode `yarn migration:run`. Os cancelamentos existentes continuam sendo do cliente.
+3. Suba a API nova. O app e o web anteriores continuam funcionando com ela.
+4. Publique o app.
+5. Publique o web por último: é nele que o prestador cancela, e sem o app novo o cliente não veria o cancelamento.
+
+Não misture as versões da API e do banco: a API antiga com o banco novo mostra como livre um horário cancelado pelo prestador (e recusa quem tenta agendá-lo); a API nova com o banco antigo responde 500 a tudo que envolve agendamentos.
+
+Para voltar à versão anterior:
+
+1. Volte o web, para ninguém mais cancelar pela agenda. O app novo pode ficar: a API antiga ignora o parâmetro `include_canceled`.
+2. Pare a API.
+3. Se algum prestador cancelou, `yarn migration:revert` aborta sem alterar nada, porque os horários voltariam a ficar livres. Faça um backup, combine com os prestadores (o sistema não os avisa) e libere-os: `UPDATE appointments SET canceled_by_provider = false WHERE canceled_by_provider;`. Os agendamentos continuam cancelados.
+4. Rode `yarn migration:revert` (se esta for a última migration).
+5. Suba a API antiga.
+
 Para usar outro banco (por exemplo, um banco descartável de testes), sobrescreva a variável: `DB_NAME=outro_banco yarn migration:run`.
+
+## Liberar um horário cancelado pelo prestador
+
+Para um cancelamento por engano ou um agendamento abusivo, libere só aquele horário no banco, pelo id do agendamento:
+
+```sql
+UPDATE appointments SET canceled_by_provider = false WHERE id = '...' AND canceled_by_provider;
+```
+
+- O horário fica livre na hora para qualquer cliente. O agendamento continua cancelado, mas passa a constar como cancelado pelo cliente e some da lista dele.
+- A agenda do prestador em cache pode mostrar a situação antiga por até 1 hora; reiniciar a API limpa o cache.
 
 ## Variáveis de ambiente
 

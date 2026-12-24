@@ -1,24 +1,25 @@
 import FakeNotificationRepository from '@modules/notifications/repositories/fakes/FakeNotificationRepository';
 import FakeUsersRepository from '@modules/users/repositories/fakes/FakeUsersRepository';
-import notifyProvider from './notifyProvider';
+import notifyAppointment from './notifyAppointment';
 
 // Escritos como escapes: no arquivo, os caracteres seriam invisíveis.
 const RIGHT_TO_LEFT_OVERRIDE = '\u202e';
 const ZERO_WIDTH_SPACE = '\u200b';
+const BLANK_LETTERS = '\u3164\u115f\uffa0\u034f\ufe0f\u2800';
 
-describe('notifyProvider', () => {
+describe('notifyAppointment', () => {
     const nameInNotification = async (name: string) => {
         const userRepository = new FakeUsersRepository();
         const notificationRepository = new FakeNotificationRepository();
         const create = jest.spyOn(notificationRepository, 'create');
-        const client = await userRepository.create({ name, email: 'client@example.com', password: 'hash' });
+        const author = await userRepository.create({ name, email: 'author@example.com', password: 'hash' });
 
-        await notifyProvider({
+        await notifyAppointment({
             userRepository,
             notificationRepository,
-            providerId: 'provider',
-            clientId: client.id,
-            content: clientName => clientName,
+            recipientId: 'recipient',
+            authorId: author.id,
+            content: authorName => authorName,
             failureMessage: 'failure',
         });
 
@@ -27,8 +28,12 @@ describe('notifyProvider', () => {
 
     it.each([
         ['a direction override', `Ana ${RIGHT_TO_LEFT_OVERRIDE}Souza`, 'Ana Souza'],
-        ['only zero width spaces', ZERO_WIDTH_SPACE.repeat(3), 'Um cliente'],
-        ['only spaces', '   ', 'Um cliente'],
+        ['only zero width spaces', ZERO_WIDTH_SPACE.repeat(3), ''],
+        ...Array.from(BLANK_LETTERS, (blank): [string, string, string] => [
+            `only U+${blank.charCodeAt(0).toString(16)}`, blank.repeat(3), '',
+        ]),
+        ['blank letters in the middle', `Ana ${BLANK_LETTERS}Souza`, 'Ana Souza'],
+        ['only spaces', '   ', ''],
         ['line breaks and tabs', ' Ana\r\nSouza\tLima ', 'Ana Souza Lima'],
         ['40 characters', 'a'.repeat(40), 'a'.repeat(40)],
         ['100 characters', 'a'.repeat(100), `${'a'.repeat(40)}…`],

@@ -1,15 +1,20 @@
 import INotificationRepository from '@modules/notifications/repositories/INotificationRepository';
 import IUserRepository from '@modules/users/repositories/IUserRepository';
 
-const UNKNOWN_CLIENT = 'Um cliente';
+export const UNKNOWN_CLIENT = 'Um cliente';
 const MAX_NAME_LENGTH = 40;
+
+// Inclui os que o Unicode classifica como letra ou símbolo, mas aparecem em branco (U+3164 e U+2800, por exemplo).
+const INVISIBLE = /[\p{Cf}\p{Default_Ignorable_Code_Point}\u2800]/gu;
 
 interface IRequest {
     userRepository: IUserRepository;
     notificationRepository: INotificationRepository;
-    providerId: string;
-    clientId: string;
-    content: (clientName: string) => string;
+    recipientId: string;
+    // Quem agendou ou cancelou.
+    authorId: string;
+    // Sem o nome (não encontrado ou só com caracteres invisíveis), recebe um texto vazio.
+    content: (authorName: string) => string;
     failureMessage: string;
 }
 
@@ -19,9 +24,9 @@ function logFailure(message: string, err: unknown): void {
     console.error(message, name, code);
 }
 
-// O nome é digitado pelo cliente: sem caracteres invisíveis ou de direção, em uma linha e curto.
+// O nome é digitado pelo usuário: sem caracteres invisíveis ou de direção, em uma linha e curto.
 function cleanName(name = ''): string {
-    const visible = name.replace(/\p{Cc}/gu, ' ').replace(/\p{Cf}/gu, '').replace(/\s+/g, ' ').trim();
+    const visible = name.replace(/\p{Cc}/gu, ' ').replace(INVISIBLE, '').replace(/\s+/g, ' ').trim();
     // Por code points, para o corte não partir um emoji ao meio.
     const characters = Array.from(visible);
 
@@ -29,29 +34,29 @@ function cleanName(name = ''): string {
         return `${characters.slice(0, MAX_NAME_LENGTH).join('').trimEnd()}…`;
     }
 
-    return visible || UNKNOWN_CLIENT;
+    return visible;
 }
 
 // Nunca lança: a operação que gerou o aviso já foi gravada.
-export default async function notifyProvider({
+export default async function notifyAppointment({
     userRepository,
     notificationRepository,
-    providerId,
-    clientId,
+    recipientId,
+    authorId,
     content,
     failureMessage,
 }: IRequest): Promise<void> {
-    let clientName = UNKNOWN_CLIENT;
+    let authorName = '';
 
     try {
-        const client = await userRepository.findById(clientId);
-        clientName = cleanName(client?.name);
+        const author = await userRepository.findById(authorId);
+        authorName = cleanName(author?.name);
     } catch (err) {
-        logFailure('Failed to find the client name for the notification:', err);
+        logFailure('Failed to find the author name for the notification:', err);
     }
 
     try {
-        await notificationRepository.create({ recipient_id: providerId, content: content(clientName) });
+        await notificationRepository.create({ recipient_id: recipientId, content: content(authorName) });
     } catch (err) {
         logFailure(failureMessage, err);
     }

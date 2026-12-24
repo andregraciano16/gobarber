@@ -290,6 +290,34 @@ describe('CreateAppointment', () => {
         await expect(book()).rejects.toMatchObject({ message: 'This appointment is already booked' });
     });
 
+    it('should keep the time booked for everyone when the provider canceled, but free the user for another provider', async () => {
+        jest.spyOn(Date, 'now').mockReturnValue(new Date(2020, 4, 10, 12).getTime());
+        const date = new Date(2020, 4, 10, 13);
+        const otherProvider = await fakeUsersRepository.create({
+            name: 'Other provider',
+            email: 'other-provider@example.com',
+            password: '123456',
+        });
+        const { id } = await createAppointment.execute({ date, userId: 'user', providerId: provider.id });
+        await fakeAppointmentRepository.cancelByProvider(id, provider.id, new Date());
+
+        for (const userId of ['user', 'other-user']) {
+            await expect(createAppointment.execute({ date, userId, providerId: provider.id })).rejects.toMatchObject({
+                message: 'This appointment is already booked',
+                statusCode: 400,
+            });
+        }
+        // A consulta prévia pode ter vindo antes do agendamento: a gravação também recusa.
+        jest.spyOn(fakeAppointmentRepository, 'findByDate').mockResolvedValueOnce(undefined);
+        await expect(
+            createAppointment.execute({ date, userId: 'other-user', providerId: provider.id }),
+        ).rejects.toMatchObject({ message: 'This appointment is already booked' });
+
+        await expect(
+            createAppointment.execute({ date, userId: 'user', providerId: otherProvider.id }),
+        ).resolves.toMatchObject({ providerId: otherProvider.id });
+    });
+
     describe('limit of appointments per user', () => {
         // Um horário diferente a cada chamada: das 8h às 17h, em dias seguidos.
         const slot = (index: number) => new Date(2020, 4, 11 + Math.floor(index / 10), 8 + (index % 10));
@@ -495,7 +523,7 @@ describe('CreateAppointment', () => {
             content: 'Novo agendamento para 10/05/2020 às 13:00: Um cliente',
         });
         expect(log.mock.calls).toEqual([
-            ['Failed to find the client name for the notification:', 'QueryFailedError', '57P01'],
+            ['Failed to find the author name for the notification:', 'QueryFailedError', '57P01'],
         ]);
     });
 

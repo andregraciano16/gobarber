@@ -68,6 +68,24 @@ try {
     await expectOk('/notifications/read', { ...read, method: 'PATCH' }, 204);
     const unread = await expectOk('/notifications', { headers: providerHeaders });
     if (unread.some(notice => notice.id === noticeId)) throw new Error('A notificação lida continua na lista');
+
+    // Cancelado pelo prestador: o cliente é avisado, e o horário segue ocupado.
+    const [{ id: activeId }] = await expectOk('/appointments', { headers });
+    await expectOk(`/appointments/${activeId}/cancel`, { method: 'PATCH', headers: providerHeaders }, 204);
+    await expectOk('/appointments', appointment, 400);
+    const day = `year=${date.getUTCFullYear()}&month=${date.getUTCMonth() + 1}&day=${date.getUTCDate()}`;
+    const hours = await expectOk(`/providers/${provider.id}/day-availability?${day}`, { headers });
+    // Os outros livres mostram que a consulta é do dia certo.
+    const free = hours.filter(({ available }) => available).map(hour => hour.date);
+    if (hours.length !== 10 || free.length !== 9 || free.includes(date.toISOString())) {
+        throw new Error('O horário cancelado pelo prestador deveria ser o único indisponível');
+    }
+    const [canceled] = await expectOk('/appointments?include_canceled=true', { headers });
+    if (canceled?.id !== activeId || !canceled.canceled_by_provider) {
+        throw new Error('O cliente não vê o cancelamento feito pelo prestador');
+    }
+    const clientNotices = await expectOk('/notifications', { headers });
+    if (clientNotices.length !== 1) throw new Error(`Esperava 1 aviso ao cliente, vieram ${clientNotices.length}`);
 } catch (error) {
     console.error(error);
     console.error(`--- Log da API ---\n${log}`);

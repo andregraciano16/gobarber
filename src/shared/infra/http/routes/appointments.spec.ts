@@ -24,6 +24,7 @@ describe('appointments routes', () => {
     let appointments: FakeAppointmentsRepository;
     let client: { id: string; token: string };
     let provider: { id: string; token: string };
+    let other: { id: string; token: string };
 
     const send = async (method: string, path: string, { token, body }: { token?: string; body?: object } = {}) => {
         const { port } = server.address() as AddressInfo;
@@ -64,6 +65,7 @@ describe('appointments routes', () => {
         };
         client = await createUser('client@example.com');
         provider = await createUser('provider@example.com');
+        other = await createUser('other@example.com');
         container.registerInstance('UserRepository', users);
         container.registerInstance('NotificationRepository', new FakeNotificationRepository());
     });
@@ -99,6 +101,26 @@ describe('appointments routes', () => {
         expect(await send('GET', '/appointments', { token: provider.token })).toEqual({ status: 200, body: [] });
     });
 
+    it('GET /appointments should include the ones canceled by the provider only when asked', async () => {
+        const { id } = await book(new Date(Date.now() + HOUR));
+        await appointments.cancelByProvider(id, provider.id, new Date());
+
+        for (const query of ['', '?include_canceled=false', '?other=1&other=2']) {
+            expect(await send('GET', `/appointments${query}`)).toEqual({ status: 200, body: [] });
+        }
+        expect(await send('GET', '/appointments?include_canceled=true')).toMatchObject({
+            status: 200,
+            body: [{ id, cancelable: false, canceled_by_provider: true }],
+        });
+    });
+
+    it.each(['include_canceled=', 'include_canceled=1', 'include_canceled=true&include_canceled=true', 'include_canceled[]=true'])(
+        'GET /appointments?%s should answer 400',
+        async query => {
+            expect(await send('GET', `/appointments?${query}`)).toMatchObject(invalid('query', 'include_canceled'));
+        },
+    );
+
     it('PATCH /appointments/:id/cancel should answer 204 without body, also when repeated', async () => {
         const { id } = await book(new Date(Date.now() + 3 * HOUR));
 
@@ -106,11 +128,11 @@ describe('appointments routes', () => {
         expect(await send('PATCH', `/appointments/${id}/cancel`)).toEqual({ status: 204, body: '' });
     });
 
-    it('PATCH /appointments/:id/cancel should refuse the provider, a missing id and a late request', async () => {
+    it('PATCH /appointments/:id/cancel should refuse someone else, a missing id and a late request', async () => {
         const { id } = await book(new Date(Date.now() + HOUR));
         const notFound = { status: 404, body: { status: 'error', message: 'Appointment not found' } };
 
-        expect(await send('PATCH', `/appointments/${id}/cancel`, { token: provider.token })).toEqual(notFound);
+        expect(await send('PATCH', `/appointments/${id}/cancel`, { token: other.token })).toEqual(notFound);
         expect(await send('PATCH', `/appointments/${randomUUID()}/cancel`)).toEqual(notFound);
         expect(await send('PATCH', `/appointments/${id}/cancel`)).toEqual({
             status: 400,
@@ -118,6 +140,19 @@ describe('appointments routes', () => {
                 status: 'error',
                 message: 'Appointments can only be canceled up to 2 hours before the scheduled time',
             },
+        });
+    });
+
+    it('PATCH /appointments/:id/cancel by the provider should be accepted until the scheduled time', async () => {
+        const cancel = (id: string) => send('PATCH', `/appointments/${id}/cancel`, { token: provider.token });
+        const next = await book(new Date(Date.now() + HOUR));
+        const past = await book(new Date(Date.now() - 1));
+
+        expect(await cancel(next.id)).toEqual({ status: 204, body: '' });
+        expect(await cancel(next.id)).toEqual({ status: 204, body: '' });
+        expect(await cancel(past.id)).toEqual({
+            status: 400,
+            body: { status: 'error', message: 'Appointments can only be canceled before the scheduled time' },
         });
     });
 
@@ -176,7 +211,29 @@ describe('appointments routes', () => {
             expect(day.body.find(({ hour }: { hour: number }) => hour === 12)).toMatchObject({ available: false });
 
             expect(await send('PATCH', `/appointments/${body.id.toUpperCase()}/cancel`)).toMatchObject({ status: 204 });
-            expect(await agenda()).toMatchObject([{ id: body.id, canceled_at: expect.any(String) }]);
+            expect(await agenda()).toMatchObject([
+                { id: body.id, canceled_at: expect.any(String), canceled_by_provider: false },
+            ]);
+        });
+
+        it('should keep the hour unavailable after the provider cancels', async () => {
+            const { body } = await bookWith(provider.id);
+
+            expect(await send('PATCH', `/appointments/${body.id}/cancel`, { token: provider.token })).toMatchObject({
+                status: 204,
+            });
+
+            const day = await send('GET', `/providers/${provider.id}/day-availability?${query}`);
+            expect(day.body.find(({ hour }: { hour: number }) => hour === 12)).toMatchObject({ available: false });
+            for (const { token } of [client, other]) {
+                expect(await bookWith(provider.id, token)).toMatchObject({
+                    status: 400,
+                    body: { message: 'This appointment is already booked' },
+                });
+            }
+            expect(await bookWith(other.id)).toMatchObject({ status: 200 });
+            const agenda = await send('GET', `/appointments/me?${query}`, { token: provider.token });
+            expect(agenda.body).toMatchObject([{ id: body.id, canceled_by_provider: true }]);
         });
     });
 

@@ -16,7 +16,15 @@ const appointmentsController = new AppointmentsController();
 const providerAppointmentsController = new ProviderAppointmentsController();
 const canceledAppointmentsController = new CanceledAppointmentsController();
 
-appointmentsRouter.get('/', appointmentsController.index);
+appointmentsRouter.get('/',
+    celebrate({
+        // Parâmetros extras continuam ignorados.
+        [Segments.QUERY]: Joi.object({
+            include_canceled: Joi.string().valid('true', 'false'),
+        }).unknown(),
+    }),
+    appointmentsController.index
+);
 
 appointmentsRouter.post('/',
     celebrate({

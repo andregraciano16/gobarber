@@ -1,3 +1,4 @@
+import Appointment from '../infra/typeorm/entities/Appointment';
 import FakeAppointmentsRepository from '../repositories/fakes/FakeAppointmentsRepository';
 import FakeNotificationRepository from '@modules/notifications/repositories/fakes/FakeNotificationRepository';
 import FakeCacheProvider from '@shared/container/providers/CacheProvider/fakes/FakeRedisCacheProvider';
@@ -98,13 +99,12 @@ describe('CancelAppointment', () => {
         expect(notify).not.toHaveBeenCalled();
     });
 
-    it('should answer the same to a missing appointment, another client and the provider', async () => {
+    it('should answer the same to a missing appointment and to someone else', async () => {
         const { id } = await book();
         const notFound = { message: 'Appointment not found', statusCode: 404 };
 
         await expect(cancel('missing')).rejects.toEqual(notFound);
         await expect(cancel(id, 'other-client')).rejects.toEqual(notFound);
-        await expect(cancel(id, 'provider')).rejects.toEqual(notFound);
 
         // Também depois do prazo e de cancelado: nada revela que o agendamento existe.
         jest.spyOn(Date, 'now').mockReturnValue(deadline + 1);
@@ -181,7 +181,7 @@ describe('CancelAppointment', () => {
             content: 'Agendamento de 10/05/2020 às 13:00 cancelado por: Um cliente',
         });
         expect(log.mock.calls).toEqual([
-            ['Failed to find the client name for the notification:', 'QueryFailedError', '57P01'],
+            ['Failed to find the author name for the notification:', 'QueryFailedError', '57P01'],
         ]);
     });
 
@@ -205,6 +205,132 @@ describe('CancelAppointment', () => {
 
         expect(notify).not.toHaveBeenCalled();
         expect(invalidate).not.toHaveBeenCalled();
+    });
+
+    describe('by the provider', () => {
+        const cancelByProvider = (id: string) => cancel(id, 'provider');
+        const stored = async (id: string) => {
+            const { canceledAt, canceledByProvider } = (await appointments.findById(id)) as Appointment;
+            return { canceledAt, canceledByProvider };
+        };
+
+        it('should save who canceled, invalidate the agenda and notify only the client', async () => {
+            const { id } = await book();
+
+            await cancelByProvider(id);
+
+            expect(await stored(id)).toEqual({ canceledAt: new Date(deadline - HOUR), canceledByProvider: true });
+            expect(invalidate.mock.calls).toEqual([
+                [providerAppointmentsCacheKey('provider', { year: 2020, month: 5, day: 10 })],
+            ]);
+            expect(notify.mock.calls).toEqual([
+                [{ recipient_id: 'client', content: 'Seu horário de 10/05/2020 às 13:00 foi cancelado pelo cabeleireiro' }],
+            ]);
+        });
+
+        it('should name the provider in the notification', async () => {
+            const provider = await users.create({ name: ' Ana\n', email: 'ana@example.com', password: 'hash' });
+            const { id } = await appointments.create({ providerId: provider.id, userId: 'client', date });
+
+            await cancel(id, provider.id);
+
+            expect(notify.mock.calls).toEqual([
+                [{ recipient_id: 'client', content: 'Seu horário de 10/05/2020 às 13:00 foi cancelado pelo cabeleireiro: Ana' }],
+            ]);
+        });
+
+        it('should accept until 1 ms before the scheduled time', async () => {
+            const { id } = await book();
+            jest.spyOn(Date, 'now').mockReturnValue(date.getTime() - 1);
+
+            await cancelByProvider(id);
+
+            expect(await stored(id)).toMatchObject({ canceledByProvider: true });
+        });
+
+        it.each([
+            ['at the scheduled time', date.getTime()],
+            ['after it', date.getTime() + HOUR],
+        ])('should refuse %s', async (_, now) => {
+            const { id } = await book();
+            jest.spyOn(Date, 'now').mockReturnValue(now);
+
+            await expect(cancelByProvider(id)).rejects.toMatchObject({
+                message: 'Appointments can only be canceled before the scheduled time',
+                statusCode: 400,
+            });
+            expect(await stored(id)).toEqual({ canceledAt: null, canceledByProvider: false });
+            expect(invalidate).not.toHaveBeenCalled();
+            expect(notify).not.toHaveBeenCalled();
+        });
+
+        it.each([
+            ['client', 'provider', false],
+            ['provider', 'client', true],
+            ['provider', 'provider', true],
+        ])('should keep the cancellation by the %s when the %s repeats it later', async (first, second, canceledByProvider) => {
+            const { id } = await book();
+            await cancel(id, first);
+            jest.spyOn(Date, 'now').mockReturnValue(date.getTime() + HOUR);
+
+            await expect(cancel(id, second)).resolves.toBeUndefined();
+
+            expect(await stored(id)).toEqual({ canceledAt: new Date(deadline - HOUR), canceledByProvider });
+            expect(notify).toHaveBeenCalledTimes(1);
+            expect(invalidate).toHaveBeenCalledTimes(1);
+        });
+
+        it.each([
+            ['client', 'provider', 'provider', false],
+            ['provider', 'client', 'client', true],
+        ])('should have a single result when the %s races with the %s', async (first, second, recipient, canceledByProvider) => {
+            const { id } = await book();
+            const findById = jest.spyOn(appointments, 'findById');
+
+            await Promise.all([cancel(id, first), cancel(id, second)]);
+
+            const found = await Promise.all(findById.mock.results.map(({ value }) => value));
+            expect(found.map(({ canceledAt }) => canceledAt)).toEqual([null, null]);
+            expect(await stored(id)).toMatchObject({ canceledByProvider });
+            expect(notify).toHaveBeenCalledTimes(1);
+            expect(notify).toHaveBeenCalledWith(expect.objectContaining({ recipient_id: recipient }));
+        });
+
+        it('should cancel without notifying when the client was deleted', async () => {
+            const appointment = await book();
+            Object.assign(appointment, { userId: null });
+
+            await cancelByProvider(appointment.id);
+
+            expect(await stored(appointment.id)).toMatchObject({ canceledByProvider: true });
+            expect(invalidate).toHaveBeenCalledTimes(1);
+            expect(notify).not.toHaveBeenCalled();
+        });
+
+        it('should keep the cancellation when the notification fails', async () => {
+            const { id } = await book();
+            const log = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+            notify.mockRejectedValueOnce(Object.assign(new Error('John Doe'), { name: 'QueryFailedError', code: '23503' }));
+
+            await expect(cancelByProvider(id)).resolves.toBeUndefined();
+
+            expect(await stored(id)).toMatchObject({ canceledByProvider: true });
+            expect(log.mock.calls).toEqual([
+                ['Failed to notify the client about the canceled appointment:', 'QueryFailedError', '23503'],
+            ]);
+        });
+
+        it('should apply the rule of the role in each appointment to who has both', async () => {
+            const asProvider = await appointments.create({ providerId: 'both', userId: 'client', date });
+            const asClient = await appointments.create({ providerId: 'provider', userId: 'both', date });
+            jest.spyOn(Date, 'now').mockReturnValue(deadline + 1);
+
+            await expect(cancel(asClient.id, 'both')).rejects.toMatchObject({ statusCode: 400 });
+            await cancel(asProvider.id, 'both');
+
+            expect(await stored(asClient.id)).toMatchObject({ canceledAt: null });
+            expect(await stored(asProvider.id)).toMatchObject({ canceledByProvider: true });
+        });
     });
 
     it.each(['client', 'other-client'])('should free the time to be booked again by %s', async userId => {

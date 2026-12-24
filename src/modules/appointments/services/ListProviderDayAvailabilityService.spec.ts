@@ -54,7 +54,7 @@ describe('ListProviderDayAvailabilityService', () => {
 
     });
 
-    it('should ignore canceled appointments', async () => {
+    it('should ignore appointments canceled by the client, but not by the provider', async () => {
         const { id } = await fakeAppointmentsRepository.create({
             providerId: 'user',
             userId: 'client',
@@ -69,6 +69,14 @@ describe('ListProviderDayAvailabilityService', () => {
         expect(await isAvailable()).toBe(false);
         await fakeAppointmentsRepository.cancel(id, 'client', new Date());
         expect(await isAvailable()).toBe(true);
+
+        const again = await fakeAppointmentsRepository.create({
+            providerId: 'user',
+            userId: 'client',
+            date: new Date(2020, 4, 20, 14),
+        });
+        await fakeAppointmentsRepository.cancelByProvider(again.id, 'user', new Date());
+        expect(await isAvailable()).toBe(false);
     });
 
     it('should return the exact instant of each hour in the business time zone', async () => {

@@ -12,7 +12,7 @@ import ICacheProvider from '@shared/container/providers/CacheProvider/models/ICa
 import IUserRepository from '@modules/users/repositories/IUserRepository';
 import IAttemptLimiterProvider from '@shared/container/providers/AttemptLimiterProvider/models/IAttemptLimiterProvider';
 import { bookingByUser } from '../utils/attempts';
-import notifyProvider from '../utils/notifyProvider';
+import notifyAppointment, { UNKNOWN_CLIENT } from '../utils/notifyAppointment';
 
 
 interface IRequest {
@@ -100,13 +100,13 @@ class CreateAppointmentService {
             }),
         );
 
-        await notifyProvider({
+        await notifyAppointment({
             userRepository: this.userRepository,
             notificationRepository: this.notificationRepository,
-            providerId,
-            clientId: userId,
+            recipientId: providerId,
+            authorId: userId,
             // O nome fica no fim: no começo, permitiria forjar a frase do aviso.
-            content: name => `Novo agendamento para ${format(appointmentDate, "dd/MM/yyyy 'às' HH:mm")}: ${name}`,
+            content: name => `Novo agendamento para ${format(appointmentDate, "dd/MM/yyyy 'às' HH:mm")}: ${name || UNKNOWN_CLIENT}`,
             failureMessage: 'Failed to notify the provider about the new appointment:',
         });
 
