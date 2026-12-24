@@ -76,6 +76,7 @@
 - Cada agendamento deve durar 1h exatamente.
 - Os agendamentos devem estar disponíveis entre 8h às 18h (Primeiro às 8h, último às 17h).
 - O usuário não pode agendar em um horário já ocupado.
+- O usuário não pode ter dois agendamentos no mesmo horário, mesmo com prestadores diferentes.
 - O usuário não pode agendar em um horário que já passou.
 - O usuário não pode agendar serviço consigo mesmo.
 - Dias e horas seguem um fuso único, o do negócio (`APP_TIMEZONE`), qualquer que seja o fuso do servidor, do banco ou do aparelho do usuário. Só o dia marcado como "hoje" no calendário do web e do app ainda é o do aparelho.
@@ -113,6 +114,17 @@ O DataSource fica em `src/shared/infra/typeorm/data-source.ts`; os scripts abaix
 1. Confira se há repetidos e resolva-os: `SELECT LOWER(email), COUNT(*) FROM users GROUP BY LOWER(email) HAVING COUNT(*) > 1;`
 2. Pare a API e rode `yarn migration:run`.
 3. Só então suba o código novo. Se a migration abortar, não suba: nada foi alterado, e a mensagem diz o que corrigir.
+
+**Implantação de um agendamento por cliente em cada horário** (`AddUniqueUserDateToAppointments`):
+
+1. Pare a API. Ela não pode rodar na versão antiga com a restrição nova: responderia 500, em vez de 400, a quem repetisse o horário.
+2. Rode `yarn migration:run`. Se algum cliente já tiver dois agendamentos no mesmo horário (inclusive passados), ela aborta sem alterar nada. Para localizá-los: `SELECT user_id, date, COUNT(*), array_agg(id ORDER BY created_at) AS ids FROM appointments WHERE user_id IS NOT NULL GROUP BY user_id, date HAVING COUNT(*) > 1 ORDER BY date;`
+3. Se abortar, combine com o cliente qual agendamento fica, faça um backup, apague os outros pelo id (`DELETE FROM appointments WHERE id = '...';`), avise o prestador (o sistema não avisa) e rode a migration de novo.
+4. Só então suba o código novo. Ao subir, a API também apaga as agendas em cache, que ainda mostrariam os agendamentos removidos.
+
+Publique o app antes ou junto: o anterior mostra só o erro genérico, que sugere tentar de novo.
+
+Para voltar à versão anterior, pare a API e desfaça esta migration (`yarn migration:revert`, se for a última) antes de subir a antiga.
 
 Para usar outro banco (por exemplo, um banco descartável de testes), sobrescreva a variável: `DB_NAME=outro_banco yarn migration:run`.
 

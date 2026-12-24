@@ -2,19 +2,20 @@ import { Repository, Raw, QueryFailedError } from 'typeorm';
 import AppDataSource from '@shared/infra/typeorm/data-source';
 import IAppointmentRepository from '@modules/appointments/repositories/IAppointmentsRepository';
 import AppointmentAlreadyBookedError from '@modules/appointments/errors/AppointmentAlreadyBookedError';
-import Appointment, { UNIQUE_PROVIDER_DATE } from '../entities/Appointment';
+import UserAlreadyBookedError from '@modules/appointments/errors/UserAlreadyBookedError';
+import Appointment, { UNIQUE_PROVIDER_DATE, UNIQUE_USER_DATE } from '../entities/Appointment';
 import ICreateAppointmentDTO from '@modules/appointments/dtos/ICreateAppointmentDTO';
 import IFindAllInMonthFromProviderDTO from '../../../dtos/IFindAllInMonthFromProviderDTO';
 import IFindAllInDayFromProviderDTO from '../../../dtos/IFindAllInDayFromProviderDTO';
 
 const PG_UNIQUE_VIOLATION = '23505';
 
-function isAlreadyBookedViolation(err: unknown): boolean {
+function isUniqueViolation(err: unknown, constraintName: string): boolean {
     if (!(err instanceof QueryFailedError)) {
         return false;
     }
     const { code, constraint } = err.driverError as { code?: string; constraint?: string };
-    return code === PG_UNIQUE_VIOLATION && constraint === UNIQUE_PROVIDER_DATE;
+    return code === PG_UNIQUE_VIOLATION && constraint === constraintName;
 }
 
 class AppointmentsRepository implements IAppointmentRepository {
@@ -28,6 +29,13 @@ class AppointmentsRepository implements IAppointmentRepository {
         
         const findAppointment = await this.ormRepository.findOne({
             where: { date, providerId },
+        });
+        return findAppointment ?? undefined;
+    }
+
+    public async findByDateFromUser(date: Date, userId: string): Promise<Appointment | undefined> {
+        const findAppointment = await this.ormRepository.findOne({
+            where: { date, userId },
         });
         return findAppointment ?? undefined;
     }
@@ -72,9 +80,12 @@ class AppointmentsRepository implements IAppointmentRepository {
         try {
             await this.ormRepository.save(appointment);
         } catch (err) {
-            // Outra requisição gravou o mesmo horário depois da consulta prévia do serviço.
-            if (isAlreadyBookedViolation(err)) {
+            // Outra requisição gravou o mesmo horário depois das consultas prévias do serviço.
+            if (isUniqueViolation(err, UNIQUE_PROVIDER_DATE)) {
                 throw new AppointmentAlreadyBookedError();
+            }
+            if (isUniqueViolation(err, UNIQUE_USER_DATE)) {
+                throw new UserAlreadyBookedError();
             }
             throw err;
         }

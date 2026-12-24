@@ -147,7 +147,115 @@ describe('CreateAppointment', () => {
         expect(invalidate).toHaveBeenCalledTimes(1);
     });
 
-    it('should be able to create appointments on the same time with different providers', async () => {
+    it('should not be able to create two appointments for the same user on the same time', async () => {
+        const now = new Date(2020, 4, 10, 12).getTime();
+        jest.spyOn(Date, 'now').mockReturnValueOnce(now).mockReturnValueOnce(now);
+        const otherProvider = await fakeUsersRepository.create({
+            name: 'Other Provider',
+            email: 'other@example.com',
+            password: '123456',
+        });
+        await createAppointment.execute({
+            date: new Date(2020, 4, 10, 13),
+            userId: 'user',
+            providerId: provider.id,
+        });
+        const create = jest.spyOn(fakeAppointmentRepository, 'create');
+        const createNotification = jest.spyOn(fakeNotificationRepository, 'create');
+        const invalidate = jest.spyOn(fakeCacheProvider, 'invalidate');
+
+        // Os minutos não contam: a hora é a mesma.
+        const promise = createAppointment.execute({
+            date: new Date(2020, 4, 10, 13, 30),
+            userId: 'user',
+            providerId: otherProvider.id,
+        });
+
+        await expect(promise).rejects.toBeInstanceOf(AppError);
+        await expect(promise).rejects.toMatchObject({
+            message: 'You already have an appointment at this time',
+            statusCode: 400,
+        });
+        expect(create).not.toHaveBeenCalled();
+        expect(createNotification).not.toHaveBeenCalled();
+        expect(invalidate).not.toHaveBeenCalled();
+    });
+
+    it('should report the provider as booked first when the user is also booked', async () => {
+        const now = new Date(2020, 4, 10, 12).getTime();
+        jest.spyOn(Date, 'now').mockReturnValue(now);
+        const date = new Date(2020, 4, 10, 13);
+        const otherProvider = await fakeUsersRepository.create({
+            name: 'Other Provider',
+            email: 'other@example.com',
+            password: '123456',
+        });
+        await createAppointment.execute({ date, userId: 'user', providerId: provider.id });
+        await createAppointment.execute({ date, userId: 'other-user', providerId: otherProvider.id });
+
+        await expect(
+            createAppointment.execute({ date, userId: 'user', providerId: otherProvider.id }),
+        ).rejects.toMatchObject({ message: 'This appointment is already booked' });
+    });
+
+    it('should create only one appointment when the same user races for two providers', async () => {
+        const now = new Date(2020, 4, 10, 12).getTime();
+        jest.spyOn(Date, 'now').mockReturnValue(now);
+        const date = new Date(2020, 4, 10, 13);
+        const otherProvider = await fakeUsersRepository.create({
+            name: 'Other Provider',
+            email: 'other@example.com',
+            password: '123456',
+        });
+        const findByDateFromUser = jest.spyOn(fakeAppointmentRepository, 'findByDateFromUser');
+        const createNotification = jest.spyOn(fakeNotificationRepository, 'create');
+        const invalidate = jest.spyOn(fakeCacheProvider, 'invalidate');
+
+        const results = await Promise.allSettled([
+            createAppointment.execute({ date, userId: 'user', providerId: provider.id }),
+            createAppointment.execute({ date, userId: 'user', providerId: otherProvider.id }),
+        ]);
+
+        // As duas passaram pela consulta prévia sem encontrar agendamento.
+        expect(findByDateFromUser).toHaveBeenCalledTimes(2);
+        expect(await findByDateFromUser.mock.results[0].value).toBeUndefined();
+        expect(await findByDateFromUser.mock.results[1].value).toBeUndefined();
+
+        const created = results.filter(result => result.status === 'fulfilled');
+        const refused = results.filter(result => result.status === 'rejected');
+        expect(created).toHaveLength(1);
+        expect(refused).toHaveLength(1);
+        expect(refused[0].reason).toMatchObject({
+            message: 'You already have an appointment at this time',
+            statusCode: 400,
+        });
+        expect(createNotification).toHaveBeenCalledTimes(1);
+        expect(invalidate).toHaveBeenCalledTimes(1);
+    });
+
+    it('should be able to create appointments for the same user on different times', async () => {
+        jest.spyOn(Date, 'now').mockReturnValue(new Date(2020, 4, 10, 12).getTime());
+        const otherProvider = await fakeUsersRepository.create({
+            name: 'Other Provider',
+            email: 'other@example.com',
+            password: '123456',
+        });
+
+        await createAppointment.execute({
+            date: new Date(2020, 4, 10, 13),
+            userId: 'user',
+            providerId: provider.id,
+        });
+        const appointment = await createAppointment.execute({
+            date: new Date(2020, 4, 10, 14),
+            userId: 'user',
+            providerId: otherProvider.id,
+        });
+
+        expect(appointment.userId).toBe('user');
+    });
+
+    it('should be able to create appointments on the same time with different users and providers', async () => {
         const now = new Date(2020, 4, 10, 12).getTime();
         jest.spyOn(Date, 'now').mockReturnValueOnce(now).mockReturnValueOnce(now);
         const date = new Date(2020, 4, 10, 13);
@@ -160,7 +268,7 @@ describe('CreateAppointment', () => {
         await createAppointment.execute({ date, userId: 'user', providerId: provider.id });
         const appointment = await createAppointment.execute({
             date,
-            userId: 'user',
+            userId: 'other-user',
             providerId: otherProvider.id,
         });
 
