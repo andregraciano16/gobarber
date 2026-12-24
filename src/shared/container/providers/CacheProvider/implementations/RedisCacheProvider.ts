@@ -1,4 +1,4 @@
-import Redis from 'ioredis';
+import Redis, { RedisOptions } from 'ioredis';
 import ICacheProvider, { LIST_PREFIXES, ListKey, ListPrefix } from '../models/ICacheProvider';
 import cacheConfig from '@config/cache';
 
@@ -29,9 +29,10 @@ const invalidationKey = (name: string) => `cache-invalidated:${name}`;
 const invalidationKeysOf = (key: string) =>
     key.split(':').map((_, index, parts) => invalidationKey(parts.slice(0, index + 1).join(':')));
 
-function createClient(): Redis {
+function createClient(options: RedisOptions = {}): Redis {
     return new Redis({
         ...cacheConfig.config.redis,
+        ...options,
         // Falha rápido, sem fila nem reenvio: sem o cache, a lista vem do banco.
         enableOfflineQueue: false,
         maxRetriesPerRequest: 0,
@@ -40,6 +41,40 @@ function createClient(): Redis {
         // Derruba a conexão que parou de responder.
         socketTimeout: OPERATION_TIMEOUT_MS,
     });
+}
+
+// A marca vem antes de apagar: uma lista antiga gravada no meio também é recusada ou apagada.
+async function markInvalidated(client: Redis, name: string): Promise<void> {
+    await client.set(invalidationKey(name), 1, 'EX', INVALIDATION_TTL_SECONDS);
+}
+
+async function deletePrefix(client: Redis, prefix: ListPrefix): Promise<void> {
+    await markInvalidated(client, prefix);
+
+    let cursor = '0';
+    do {
+        const [next, keys] = await client.scan(cursor, 'MATCH', `${prefix}:*`, 'COUNT', 1000);
+        if (keys.length > 0) {
+            await client.del(...keys);
+        }
+        cursor = next;
+    } while (cursor !== '0');
+}
+
+// Para comandos, fora da API: uma tentativa só, que rejeita se as listas não foram apagadas.
+export async function clearCachedLists(
+    prefix: ListPrefix,
+    client = createClient({ lazyConnect: true, retryStrategy: () => null }),
+): Promise<void> {
+    // Sem isto, o ioredis escreve cada falha no console; quem chama recebe a do comando.
+    client.on('error', () => undefined);
+
+    try {
+        await client.connect();
+        await deletePrefix(client, prefix);
+    } finally {
+        client.disconnect();
+    }
 }
 
 // Depois de qualquer falha (e ao conectar pela primeira vez) uma invalidação pode ter se perdido:
@@ -85,13 +120,13 @@ export default class RedisCacheProvider implements ICacheProvider {
 
     public async  invalidate(key: ListKey): Promise<void> {
         await this.attemptInvalidation(async () => {
-            await this.markInvalidated(key);
+            await markInvalidated(this.client, key);
             await this.client.del(key);
         });
     }
     
     public async  invalidatePrefix(prefix: ListPrefix): Promise<void> {
-        await this.attemptInvalidation(() => this.deletePrefix(prefix));
+        await this.attemptInvalidation(() => deletePrefix(this.client, prefix));
     }
 
     private async attemptInvalidation(operation: () => Promise<void>): Promise<void> {
@@ -122,24 +157,6 @@ export default class RedisCacheProvider implements ICacheProvider {
         }
     }
 
-    // A marca vem antes de apagar: uma lista antiga gravada no meio também é recusada ou apagada.
-    private async markInvalidated(name: string): Promise<void> {
-        await this.client.set(invalidationKey(name), 1, 'EX', INVALIDATION_TTL_SECONDS);
-    }
-
-    private async deletePrefix(prefix: ListPrefix): Promise<void> {
-        await this.markInvalidated(prefix);
-
-        let cursor = '0';
-        do {
-            const [next, keys] = await this.client.scan(cursor, 'MATCH', `${prefix}:*`, 'COUNT', 1000);
-            if (keys.length > 0) {
-                await this.client.del(...keys);
-            }
-            cursor = next;
-        } while (cursor !== '0');
-    }
-
     // Registra só a mensagem: o erro do cliente traz a chave e o conteúdo do comando.
     private suspend(reason: string | undefined): void {
         this.available = false;
@@ -166,7 +183,7 @@ export default class RedisCacheProvider implements ICacheProvider {
             do {
                 missed = this.missed;
                 for (const prefix of LIST_PREFIXES) {
-                    await this.deletePrefix(prefix);
+                    await deletePrefix(this.client, prefix);
                 }
             } while (missed !== this.missed);
 

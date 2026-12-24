@@ -3,7 +3,9 @@ import { EntityManager, Repository, Raw, IsNull, MoreThan, MoreThanOrEqual, Quer
 import AppDataSource from '@shared/infra/typeorm/data-source';
 import IAppointmentRepository from '@modules/appointments/repositories/IAppointmentsRepository';
 import AppointmentAlreadyBookedError from '@modules/appointments/errors/AppointmentAlreadyBookedError';
+import ProviderNotFoundError from '@modules/appointments/errors/ProviderNotFoundError';
 import UserAlreadyBookedError from '@modules/appointments/errors/UserAlreadyBookedError';
+import User from '@modules/users/infra/typeorm/entities/User';
 import Appointment, { UNIQUE_PROVIDER_DATE, UNIQUE_USER_DATE } from '../entities/Appointment';
 import ClosedDay from '../entities/ClosedDay';
 import ICreateAppointmentDTO from '@modules/appointments/dtos/ICreateAppointmentDTO';
@@ -118,6 +120,15 @@ class AppointmentsRepository implements IAppointmentRepository {
         try {
             await this.transaction(async manager => {
                 await lockDay(manager, providerId, day);
+                // FOR SHARE: até o fim da transação ele não deixa de ser barbeiro (veja removeProvider).
+                const provider = await manager.findOne(User, {
+                    select: { id: true },
+                    where: { id: providerId, isProvider: true },
+                    lock: { mode: 'pessimistic_read' },
+                });
+                if (!provider) {
+                    throw new ProviderNotFoundError();
+                }
                 // Num comando depois do lock: o mesmo comando não veria o fechamento que terminou durante a espera.
                 if (await manager.existsBy(ClosedDay, { providerId, day })) {
                     throw new AppointmentAlreadyBookedError();
@@ -135,6 +146,24 @@ class AppointmentsRepository implements IAppointmentRepository {
             throw err;
         }
         return appointment;
+    }
+
+    public async removeProvider(providerId: string, now: Date): Promise<number> {
+        return this.transaction(async manager => {
+            // Espera os agendamentos em andamento e segura os próximos, que bloqueiam a mesma linha em create. É o único
+            // lock daqui: sem outro para esperar, não há deadlock.
+            await manager.findOne(User, {
+                select: { id: true },
+                where: { id: providerId },
+                lock: { mode: 'for_no_key_update' },
+            });
+            // Num comando depois do lock, para ver os que terminaram durante a espera.
+            const active = await manager.countBy(Appointment, { providerId, date: MoreThan(now), canceledAt: IsNull() });
+            if (active === 0) {
+                await manager.update(User, { id: providerId }, { isProvider: false });
+            }
+            return active;
+        });
     }
 
     public async cancel(id: string, userId: string, canceledAt: Date): Promise<boolean> {

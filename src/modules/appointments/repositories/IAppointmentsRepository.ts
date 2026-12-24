@@ -10,10 +10,17 @@ import IFindAllInDayFromProviderDTO from '../dtos/IFindAllInDayFromProviderDTO';
 export default interface IAppointmentsRepository {
 
     /**
-     * Rejeita com AppointmentAlreadyBookedError se o horário do prestador estiver ocupado ou o dia fechado e com
-     * UserAlreadyBookedError se o cliente já tiver. Se os dois tiverem, pode ser qualquer um dos erros.
+     * Rejeita com ProviderNotFoundError se o prestador não for barbeiro, com AppointmentAlreadyBookedError se o horário dele
+     * estiver ocupado ou o dia fechado e com UserAlreadyBookedError se o cliente já tiver. Se os dois tiverem, pode ser
+     * qualquer um dos dois últimos.
      */
     create(data: ICreateAppointmentDTO): Promise<Appointment>;
+
+    /**
+     * O usuário deixa de ser barbeiro, a não ser que tenha agendamentos ativos depois do instante: devolve quantos são, e
+     * com algum nada muda. Depois disso, create recusa agendar com ele.
+     */
+    removeProvider(providerId: string, now: Date): Promise<number>;
 
     /**
      * Só cancela se for do cliente e ainda estiver ativo, numa única operação: entre pedidos simultâneos, um só recebe true.

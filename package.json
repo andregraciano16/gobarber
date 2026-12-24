@@ -15,6 +15,11 @@
     "migration:show": "yarn typeorm migration:show -d ./src/shared/infra/typeorm/data-source.ts",
     "migration:generate": "yarn typeorm migration:generate -d ./src/shared/infra/typeorm/data-source.ts",
     "migration:create": "yarn typeorm migration:create",
+    "provider": "node -r ts-node/register/transpile-only -r tsconfig-paths/register src/shared/infra/cli/providers.ts",
+    "provider:promote": "yarn provider promote",
+    "provider:remove": "yarn provider remove",
+    "provider:list": "yarn provider list",
+    "provider:dist": "node dist/shared/infra/cli/providers.js",
     "test": "jest",
     "test:cov": "jest --coverage",
     "lint": "eslint ."

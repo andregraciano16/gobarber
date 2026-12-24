@@ -2,6 +2,7 @@ import { Router } from 'express';
 import { celebrate, Segments } from 'celebrate';
 
 import ensureAuthenticated from '@modules/users/infra/http/middlewares/ensureAuthenticated';
+import ensureProvider from '@modules/users/infra/http/middlewares/ensureProvider';
 import ClosedDaysController from '../controllers/ClosedDaysController';
 import { dayText, monthQuery } from '../validations/calendarQuery';
 
@@ -14,7 +15,7 @@ const dayParams = celebrate({
     },
 });
 
-closedDaysRouter.use(ensureAuthenticated);
+closedDaysRouter.use(ensureAuthenticated, ensureProvider);
 
 closedDaysRouter.get('/',
     celebrate({

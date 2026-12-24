@@ -3,6 +3,7 @@ import { injectable, inject } from 'tsyringe';
 
 import AppError from '../../../shared/error/AppError';
 import AppointmentAlreadyBookedError from '../errors/AppointmentAlreadyBookedError';
+import ProviderNotFoundError from '../errors/ProviderNotFoundError';
 import UserAlreadyBookedError from '../errors/UserAlreadyBookedError';
 import Appointment from '../infra/typeorm/entities/Appointment';
 import IAppointmentsRepository from '../repositories/IAppointmentsRepository';
@@ -57,6 +58,13 @@ class CreateAppointmentService {
            throw new AppError("You can't create an appointments between 8am and 5pm");
         }
 
+        // Antes do horário: de quem não é barbeiro, a resposta não diz se há algo marcado.
+        const provider = await this.userRepository.findById(providerId);
+
+        if (!provider?.isProvider) {
+            throw new ProviderNotFoundError();
+        }
+
         // Depois do passado: o Postgres não aceita datas muito antigas.
         const findAppointmentInSameDate = await this.appointmentsRepository.findByDate(
             appointmentDate,
@@ -69,12 +77,6 @@ class CreateAppointmentService {
             (await this.appointmentsRepository.isDayClosed(providerId, format(appointmentDate, 'yyyy-MM-dd')))
         ) {
             throw new AppointmentAlreadyBookedError();
-        }
-
-        const provider = await this.userRepository.findById(providerId);
-
-        if (!provider) {
-            throw new AppError('Provider not found');
         }
 
         const userAppointmentInSameDate = await this.appointmentsRepository.findByDateFromUser(

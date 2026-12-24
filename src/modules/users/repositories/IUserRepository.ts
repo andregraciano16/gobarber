@@ -7,6 +7,7 @@ import IFindAllProvidersDTO from '../dtos/IFindAllProvidersDTO';
 // EmailAlreadyInUseError quando ele já pertence a outro usuário.
 export default interface IUsersRepositories {
 
+    // Só os barbeiros.
     findAllProviders(data?: IFindAllProvidersDTO): Promise<User[]>;
     findById(id: string): Promise<User | undefined>;
     findByEmail(email: string): Promise<User | undefined>;
@@ -15,5 +16,7 @@ export default interface IUsersRepositories {
     // Com currentPassword, só grava se o hash no banco ainda for esse. Devolve o usuário atualizado, ou
     // undefined quando nada foi gravado.
     update(id: string, changes: IUpdateUserDTO, currentPassword?: string): Promise<User | undefined>;
+    // Para remover, que depende dos agendamentos, veja removeProvider em IAppointmentsRepository.
+    promoteToProvider(id: string): Promise<void>;
 
 }

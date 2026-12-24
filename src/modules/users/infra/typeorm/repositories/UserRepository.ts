@@ -57,18 +57,17 @@ class UsersRepository implements IUserRepository {
         return affected ? this.findById(id) : undefined;
     }
 
-    public async findAllProviders({ exceptUserId }: IFindAllProvidersDTO): Promise<User[]> {
-        let users: User[];
-        if (exceptUserId) {
-            users = await this.ormRepository.find({
-                where: {
-                    id: Not(exceptUserId),
-                }
-            });
-        } else {
-            users = await this.ormRepository.find();
-        }
-        return users;
+    public async promoteToProvider(id: string): Promise<void> {
+        await this.ormRepository.update({ id }, { isProvider: true });
+    }
+
+    public async findAllProviders({ exceptUserId }: IFindAllProvidersDTO = {}): Promise<User[]> {
+        return this.ormRepository.find({
+            where: {
+                isProvider: true,
+                ...(exceptUserId && { id: Not(exceptUserId) }),
+            },
+        });
     }
 
     private async translateEmailInUse<T>(write: Promise<T>): Promise<T> {

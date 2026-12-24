@@ -1,6 +1,6 @@
 import FakeRedisClient from '../fakes/FakeRedisClient';
 import { ListKey } from '../models/ICacheProvider';
-import RedisCacheProvider from './RedisCacheProvider';
+import RedisCacheProvider, { clearCachedLists } from './RedisCacheProvider';
 
 const agenda = 'provider-appointments:v2:America/Sao_Paulo:provider:2020-5-20' as const;
 const providers = 'providers-list:public:user';
@@ -55,6 +55,26 @@ describe('RedisCacheProvider', () => {
         await settle();
         await jest.advanceTimersByTimeAsync(INVALIDATION_MS);
     };
+
+    it('should clear the lists of a prefix from a command, disconnect and reject when Redis is down', async () => {
+        await connect();
+        await cache.save(providers, []);
+        await cache.save(agenda, []);
+        const command = new FakeRedisClient(client.data);
+
+        await clearCachedLists('providers-list', command.asRedis());
+
+        expect(command.status).not.toBe('ready');
+        // Lida do banco antes da mudança, a lista também não é gravada depois.
+        await cache.save(providers, []);
+        expect(await cache.recover(providers)).toBeNull();
+        expect(await cache.recover(agenda)).toEqual([]);
+
+        const offline = new FakeRedisClient(client.data);
+        offline.connect = () => undefined;
+        await expect(clearCachedLists('providers-list', offline.asRedis())).rejects.toThrow('Stream is not writeable');
+        expect(consoleError).not.toHaveBeenCalled();
+    });
 
     describe('with Redis', () => {
         beforeEach(connect);

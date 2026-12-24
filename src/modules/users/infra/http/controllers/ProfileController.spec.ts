@@ -11,6 +11,7 @@ import ProfileController from './ProfileController';
 
 describe('ProfileController', () => {
     let userId: string;
+    let fakeUserRepository: FakeUserRepository;
 
     // O corpo como o cliente recebe, depois de virar JSON.
     const call = async (action: 'show' | 'update', body = {}) => {
@@ -23,7 +24,7 @@ describe('ProfileController', () => {
     };
 
     beforeEach(async () => {
-        const fakeUserRepository = new FakeUserRepository();
+        fakeUserRepository = new FakeUserRepository();
         container.registerInstance('UserRepository', fakeUserRepository);
         container.registerInstance('UserTokenRepository', new FakeUserTokenRepository());
         container.registerInstance('HashProvider', new FakeHashProvider());
@@ -54,9 +55,11 @@ describe('ProfileController', () => {
             name: 'John Trê',
             email: 'johndoe@exemple.com',
             avatar_url: null,
+            is_provider: false,
             token: expect.any(String),
         });
         expect(body).not.toHaveProperty('password');
+        expect(body).not.toHaveProperty('isProvider');
     });
 
     it('should return neither the token nor the password when only the name changes', async () => {
@@ -67,10 +70,24 @@ describe('ProfileController', () => {
         expect(body).not.toHaveProperty('password');
     });
 
-    it('should not return the password when showing the profile', async () => {
+    it('should show the profile with the same fields as the update, without the password', async () => {
+        await fakeUserRepository.update(userId, { avatar: 'avatar.png' });
+        await fakeUserRepository.promoteToProvider(userId);
+
         const body = await call('show');
 
-        expect(body).toMatchObject({ id: userId, name: 'John Doe' });
-        expect(body).not.toHaveProperty('password');
+        expect(body).toEqual({
+            id: userId,
+            name: 'John Doe',
+            email: 'johndoe@exemple.com',
+            avatar: 'avatar.png',
+            avatar_url: expect.stringMatching(/\/files\/avatar\.png$/),
+            is_provider: true,
+            updateAt: expect.any(String),
+        });
+        expect(await call('update', { name: 'John Doe', email: 'johndoe@exemple.com' })).toEqual({
+            ...body,
+            updateAt: expect.any(String),
+        });
     });
 });

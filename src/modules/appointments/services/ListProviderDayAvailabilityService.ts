@@ -1,7 +1,9 @@
 import { injectable, inject } from 'tsyringe';
 import { getHours, isAfter } from 'date-fns';
 
+import ProviderNotFoundError from '../errors/ProviderNotFoundError';
 import IAppointmentsRepository from '../repositories/IAppointmentsRepository';
+import IUserRepository from '@modules/users/repositories/IUserRepository';
 import { formatDay } from '../utils/day';
 
 interface IRequest {
@@ -23,10 +25,19 @@ class ListProviderDayAvailabilityService {
     constructor(
         @inject('AppointmentsRepository')
         private appointmentsRepository: IAppointmentsRepository,
+
+        @inject('UserRepository')
+        private userRepository: IUserRepository,
     ) { }
 
 
     public async execute({ providerId, month, year, day }: IRequest): Promise<IResponse> {
+        const provider = await this.userRepository.findById(providerId);
+
+        if (!provider?.isProvider) {
+            throw new ProviderNotFoundError(404);
+        }
+
         const appointments = await this.appointmentsRepository.findAllInDayFromProvider({
             providerId,
             year,

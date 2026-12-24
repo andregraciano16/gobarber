@@ -1,4 +1,6 @@
 import FakeAppointmentsRepository from '../repositories/fakes/FakeAppointmentsRepository';
+import FakeUsersRepository from '@modules/users/repositories/fakes/FakeUsersRepository';
+import User from '@modules/users/infra/typeorm/entities/User';
 import ListProviderMonthAvailabilityService from './ListProviderMonthAvailabilityService';
 
 let fakeAppointmentsRepository: FakeAppointmentsRepository;
@@ -8,11 +10,32 @@ describe('ListProviderMonthAvailabilityService', () => {
 
     beforeEach(() => {
         fakeAppointmentsRepository = new FakeAppointmentsRepository();
-        listProviderMonthAvailability = new ListProviderMonthAvailabilityService(fakeAppointmentsRepository);
+        const fakeUsersRepository = new FakeUsersRepository();
+        // Nestes testes, qualquer id é de um barbeiro.
+        jest.spyOn(fakeUsersRepository, 'findById').mockImplementation(async id =>
+            Object.assign(new User(), { id, isProvider: true }),
+        );
+        listProviderMonthAvailability = new ListProviderMonthAvailabilityService(
+            fakeAppointmentsRepository,
+            fakeUsersRepository,
+        );
     });
 
     afterEach(() => {
         jest.useRealTimers();
+    });
+
+    it('should answer 404 to who is not a provider and to who does not exist, until promoted', async () => {
+        const users = new FakeUsersRepository();
+        const { id } = await users.create({ name: 'Client', email: 'client@example.com', password: '123456' });
+        const service = new ListProviderMonthAvailabilityService(fakeAppointmentsRepository, users);
+        const list = (providerId: string) => service.execute({ providerId, year: 2020, month: 5 });
+
+        for (const providerId of [id, 'missing']) {
+            await expect(list(providerId)).rejects.toMatchObject({ message: 'Provider not found', statusCode: 404 });
+        }
+        await users.promoteToProvider(id);
+        await expect(list(id)).resolves.toHaveLength(31);
     });
 
     it('should be able to list month availability from provider', async () => {

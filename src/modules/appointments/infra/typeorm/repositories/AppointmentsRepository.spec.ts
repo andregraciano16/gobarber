@@ -2,6 +2,7 @@ import { IsNull, MoreThan, MoreThanOrEqual, QueryFailedError } from 'typeorm';
 
 import AppDataSource from '@shared/infra/typeorm/data-source';
 import AppError from '@shared/error/AppError';
+import User from '@modules/users/infra/typeorm/entities/User';
 import Appointment from '../entities/Appointment';
 import ClosedDay from '../entities/ClosedDay';
 import AppointmentsRepository from './AppointmentsRepository';
@@ -24,6 +25,9 @@ const queryBuilder = {
 
 const manager = {
     query: jest.fn(),
+    findOne: jest.fn(),
+    countBy: jest.fn(),
+    update: jest.fn(),
     existsBy: jest.fn(),
     save: jest.fn(),
     delete: jest.fn(),
@@ -59,13 +63,14 @@ describe('AppointmentsRepository', () => {
     beforeEach(() => {
         (AppDataSource.getRepository as jest.Mock).mockReturnValue(ormRepository);
         manager.transaction.mockImplementation((_, run) => run(manager));
+        manager.findOne.mockResolvedValue({ id: 'provider' });
         appointmentsRepository = new AppointmentsRepository();
     });
 
     const LOCK = ['SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', ['closed-day:provider:2020-05-10']];
     const order = (...mocks: jest.Mock[]) => mocks.map(mock => mock.mock.invocationCallOrder[0]);
 
-    it('should lock the day, check that it is open and only then save, in the same transaction', async () => {
+    it('should lock the day, the provider, check that it is open and only then save, in the same transaction', async () => {
         const appointment = await appointmentsRepository.create(data);
 
         expect(appointment).toMatchObject(data);
@@ -73,9 +78,42 @@ describe('AppointmentsRepository', () => {
         expect(manager.query.mock.calls).toEqual([LOCK]);
         expect(manager.existsBy.mock.calls).toEqual([[ClosedDay, { providerId: 'provider', day: '2020-05-10' }]]);
         expect(manager.save.mock.calls).toEqual([[appointment]]);
-        const [locked, checked, saved] = order(manager.query, manager.existsBy, manager.save);
-        expect(locked).toBeLessThan(checked);
-        expect(checked).toBeLessThan(saved);
+        expect(manager.findOne.mock.calls).toEqual([
+            [User, { select: { id: true }, where: { id: 'provider', isProvider: true }, lock: { mode: 'pessimistic_read' } }],
+        ]);
+        const steps = order(manager.query, manager.findOne, manager.existsBy, manager.save);
+        expect(steps).toEqual([...steps].sort((a, b) => a - b));
+    });
+
+    it('should refuse who is not a provider, without saving', async () => {
+        manager.findOne.mockResolvedValueOnce(null);
+
+        await expect(appointmentsRepository.create(data)).rejects.toMatchObject({
+            message: 'Provider not found',
+            statusCode: 400,
+        });
+        expect(manager.save).not.toHaveBeenCalled();
+    });
+
+    it.each([
+        [0, [[User, { id: 'provider' }, { isProvider: false }]]],
+        [2, []],
+    ])('should lock the provider and only then count %i next active appointments to remove', async (active, updates) => {
+        const now = new Date(2020, 4, 10, 12);
+        manager.countBy.mockResolvedValueOnce(active);
+
+        await expect(appointmentsRepository.removeProvider('provider', now)).resolves.toBe(active);
+
+        expect(manager.transaction).toHaveBeenCalledWith('READ COMMITTED', expect.any(Function));
+        expect(manager.findOne.mock.calls).toEqual([
+            [User, { select: { id: true }, where: { id: 'provider' }, lock: { mode: 'for_no_key_update' } }],
+        ]);
+        expect(manager.countBy.mock.calls).toEqual([
+            [Appointment, { providerId: 'provider', date: MoreThan(now), canceledAt: IsNull() }],
+        ]);
+        expect(manager.update.mock.calls).toEqual(updates);
+        const [locked, counted] = order(manager.findOne, manager.countBy);
+        expect(locked).toBeLessThan(counted);
     });
 
     it('should lock and check the day in the business time zone', async () => {

@@ -118,6 +118,11 @@ jobs:
         if: ${{ !cancelled() && steps.deps.outcome == 'success' }}
         run: yarn migration:run
 
+      # O compilado é testado junto com a API.
+      - name: Rodar o comando dos barbeiros em desenvolvimento
+        if: ${{ !cancelled() && steps.migracoes.outcome == 'success' }}
+        run: yarn provider:list
+
       # Os testes se pulam sozinhos sem TEST_REDIS_URL, e o Jest não falha por isso.
       - name: Testar o limite de tentativas e o cache com Redis real
         if: ${{ !cancelled() && steps.deps.outcome == 'success' }}

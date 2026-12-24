@@ -28,7 +28,7 @@ class FakeUsersRepository implements IUserRepository {
 
     public async create(userData: ICreateUserDTO): Promise<User> {
         const user = new User();
-        Object.assign(user, { id: randomUUID() }, userData)
+        Object.assign(user, { id: randomUUID(), isProvider: false }, userData)
         this.prepareEmail(user);
         this.users.push(user);
         return copy(user);
@@ -50,15 +50,17 @@ class FakeUsersRepository implements IUserRepository {
         return copy(user);
     }
 
-    public async findAllProviders({ exceptUserId }: IFindAllProvidersDTO): Promise<User[]> {
+    public async promoteToProvider(id: string): Promise<void> {
+        this.setProvider(id, true);
+    }
 
-        let { users } = this;
+    // No banco, quem remove é o repositório de agendamentos.
+    public setProvider(id: string, isProvider: boolean): void {
+        this.users = this.users.map(user => (user.id === id ? Object.assign(copy(user), { isProvider }) : user));
+    }
 
-        if (exceptUserId) {
-            users = this.users.filter(user => user.id !== exceptUserId);
-        }
-
-        return users.map(copy);
+    public async findAllProviders({ exceptUserId }: IFindAllProvidersDTO = {}): Promise<User[]> {
+        return this.users.filter(user => user.isProvider && user.id !== exceptUserId).map(copy);
     }
 
     // Reproduz a normalização do repositório real e a restrição única do banco.

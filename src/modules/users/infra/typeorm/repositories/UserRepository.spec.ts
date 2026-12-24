@@ -1,4 +1,4 @@
-import { QueryFailedError } from 'typeorm';
+import { Not, QueryFailedError } from 'typeorm';
 
 import AppDataSource from '@shared/infra/typeorm/data-source';
 import EmailAlreadyInUseError from '@modules/users/errors/EmailAlreadyInUseError';
@@ -12,6 +12,7 @@ jest.mock('@shared/infra/typeorm/data-source', () => ({
 const ormRepository = {
     create: jest.fn(data => ({ ...data })),
     save: jest.fn(async user => user),
+    find: jest.fn(),
     findOne: jest.fn(),
     findOneBy: jest.fn(),
     update: jest.fn(async () => ({ affected: 1 })),
@@ -74,6 +75,21 @@ describe('UsersRepository', () => {
             [{ id: 'user' }, { email: 'johndoe@exemple.com' }],
         ]);
         expect(ormRepository.save).not.toHaveBeenCalled();
+    });
+
+    it('should promote and list only the providers', async () => {
+        const providers = [{ ...data, id: 'provider' }];
+        ormRepository.find.mockResolvedValue(providers);
+
+        await usersRepository.promoteToProvider('user');
+        await expect(usersRepository.findAllProviders()).resolves.toBe(providers);
+        await expect(usersRepository.findAllProviders({ exceptUserId: 'user' })).resolves.toBe(providers);
+
+        expect(ormRepository.update.mock.calls).toEqual([[{ id: 'user' }, { isProvider: true }]]);
+        expect(ormRepository.find.mock.calls).toEqual([
+            [{ where: { isProvider: true } }],
+            [{ where: { isProvider: true, id: Not('user') } }],
+        ]);
     });
 
     it('should tell when no user has the id and the current password', async () => {
