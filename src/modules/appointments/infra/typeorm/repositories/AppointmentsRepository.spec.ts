@@ -12,6 +12,7 @@ jest.mock('@shared/infra/typeorm/data-source', () => ({
 const ormRepository = {
     create: jest.fn(data => ({ ...data })),
     save: jest.fn(),
+    findOne: jest.fn(),
 };
 
 const data = {
@@ -57,10 +58,34 @@ describe('AppointmentsRepository', () => {
         });
     });
 
+    it('should translate the user and date unique violation into a user already booked error', async () => {
+        ormRepository.save.mockRejectedValueOnce(
+            databaseError('23505', 'UniqueAppointmentUserDate'),
+        );
+
+        const promise = appointmentsRepository.create(data);
+
+        await expect(promise).rejects.toBeInstanceOf(AppError);
+        await expect(promise).rejects.toMatchObject({
+            message: 'You already have an appointment at this time',
+            statusCode: 400,
+        });
+    });
+
+    it('should find the appointment of the user on the date', async () => {
+        const { date, userId } = data;
+        ormRepository.findOne.mockResolvedValueOnce(data).mockResolvedValueOnce(null);
+
+        expect(await appointmentsRepository.findByDateFromUser(date, userId)).toBe(data);
+        expect(await appointmentsRepository.findByDateFromUser(date, userId)).toBeUndefined();
+        expect(ormRepository.findOne).toHaveBeenCalledWith({ where: { date, userId } });
+    });
+
     it.each([
         ['a unique violation of another constraint', databaseError('23505', 'AnotherConstraint')],
         ['another database error', databaseError('23503', 'AppointmentProvider')],
         ['another code on the same constraint', databaseError('40001', 'UniqueAppointmentProviderDate')],
+        ['another code on the user constraint', databaseError('40001', 'UniqueAppointmentUserDate')],
         ['a non database error', new Error('connection lost')],
     ])('should rethrow %s unchanged', async (_, failure) => {
         ormRepository.save.mockRejectedValueOnce(failure);

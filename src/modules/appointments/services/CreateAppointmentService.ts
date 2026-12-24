@@ -3,6 +3,7 @@ import { injectable, inject } from 'tsyringe';
 
 import AppError from '../../../shared/error/AppError';
 import AppointmentAlreadyBookedError from '../errors/AppointmentAlreadyBookedError';
+import UserAlreadyBookedError from '../errors/UserAlreadyBookedError';
 import Appointment from '../infra/typeorm/entities/Appointment';
 import IAppointmentsRepository from '../repositories/IAppointmentsRepository';
 import INotificationRepository from '@modules/notifications/repositories/INotificationRepository';
@@ -62,6 +63,15 @@ class CreateAppointmentService {
 
         if (!provider) {
             throw new AppError('Provider not found');
+        }
+
+        const userAppointmentInSameDate = await this.appointmentsRepository.findByDateFromUser(
+            appointmentDate,
+            userId,
+        );
+
+        if (userAppointmentInSameDate) {
+            throw new UserAlreadyBookedError();
         }
 
         const appointment = await this.appointmentsRepository.create({

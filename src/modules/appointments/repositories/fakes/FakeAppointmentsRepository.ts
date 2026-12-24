@@ -1,6 +1,7 @@
 import IAppointmentRepository from '@modules/appointments/repositories/IAppointmentsRepository';
 import Appointment from '../../infra/typeorm/entities/Appointment';
 import AppointmentAlreadyBookedError from '@modules/appointments/errors/AppointmentAlreadyBookedError';
+import UserAlreadyBookedError from '@modules/appointments/errors/UserAlreadyBookedError';
 import ICreateAppointmentDTO from '@modules/appointments/dtos/ICreateAppointmentDTO';
 import IFindAllInMonthFromProviderDTO from '../../dtos/IFindAllInMonthFromProviderDTO';
 import IFindAllInDayFromProviderDTO from '../../dtos/IFindAllInDayFromProviderDTO';
@@ -16,6 +17,14 @@ class AppointmentsRepository implements IAppointmentRepository {
         const findAppointment = this.appointments.find(
             appointment => isEqual(appointment.date, date) &&
             appointment.providerId === provider_id,
+        );
+        return findAppointment;
+    }
+
+    public async findByDateFromUser(date: Date, userId: string): Promise<Appointment | undefined> {
+        const findAppointment = this.appointments.find(
+            appointment => isEqual(appointment.date, date) &&
+            appointment.userId === userId,
         );
         return findAppointment;
     }
@@ -47,6 +56,15 @@ class AppointmentsRepository implements IAppointmentRepository {
 
         if (alreadyBooked) {
             throw new AppointmentAlreadyBookedError();
+        }
+
+        const userAlreadyBooked = this.appointments.some(
+            appointment => isEqual(appointment.date, date) &&
+            appointment.userId === userId,
+        );
+
+        if (userAlreadyBooked) {
+            throw new UserAlreadyBookedError();
         }
 
         const appointment = new Appointment();

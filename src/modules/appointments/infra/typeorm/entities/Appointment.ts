@@ -11,9 +11,11 @@ import {
 import User from '../../../../users/infra/typeorm/entities/User';
 
 export const UNIQUE_PROVIDER_DATE = 'UniqueAppointmentProviderDate';
+export const UNIQUE_USER_DATE = 'UniqueAppointmentUserDate';
 
 @Entity('appointments')
 @Unique(UNIQUE_PROVIDER_DATE, ['providerId', 'date'])
+@Unique(UNIQUE_USER_DATE, ['userId', 'date'])
 class Appointment {
     @PrimaryGeneratedColumn('uuid')
     id: string;
