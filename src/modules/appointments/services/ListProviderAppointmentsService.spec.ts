@@ -5,6 +5,7 @@ import CreateAppointmentService from './CreateAppointmentService';
 import FakeNotificationRepository from '@modules/notifications/repositories/fakes/FakeNotificationRepository';
 import FakeUsersRepository from '@modules/users/repositories/fakes/FakeUsersRepository';
 import FakeCacheProvider from '@shared/container/providers/CacheProvider/fakes/FakeRedisCacheProvider';
+import FakeAttemptLimiterProvider from '@shared/container/providers/AttemptLimiterProvider/fakes/FakeAttemptLimiterProvider';
 
 let fakeAppointmentsRepository: FakeAppointmentsRepository;
 let fakeCacheProvider: FakeCacheProvider;
@@ -40,8 +41,8 @@ describe('ListProviderAppointments', () => {
         });
 
         expect(appointments).toEqual([
-            { id: appointment1.id, date: appointment1.date, time: '08:00', user: null },
-            { id: appointment2.id, date: appointment2.date, time: '09:00', user: null },
+            { id: appointment1.id, date: appointment1.date, time: '08:00', canceled_at: null, user: null },
+            { id: appointment2.id, date: appointment2.date, time: '09:00', canceled_at: null, user: null },
         ]);
 
     });
@@ -67,7 +68,7 @@ describe('ListProviderAppointments', () => {
     it('should return only public data of the client, from the database and from the cache', async () => {
         const { id, date, user } = await createWithClient();
         const findAll = jest.spyOn(fakeAppointmentsRepository, 'findAllInDayFromProvider');
-        const expected = [{ id, date, time: '08:00', user: { id: 'client', name: 'John Doe', avatar_url: user.avatarUrl } }];
+        const expected = [{ id, date, time: '08:00', canceled_at: null, user: { id: 'client', name: 'John Doe', avatar_url: user.avatarUrl } }];
 
         expect(await listProviderAppointmentsService.execute(day)).toEqual(expected);
         // O cache guarda JSON: a data volta como texto, igual à resposta HTTP.
@@ -90,6 +91,40 @@ describe('ListProviderAppointments', () => {
         expect(await listProviderAppointmentsService.execute(day)).toMatchObject([{ id, time: '08:00' }]);
     });
 
+    it('should ignore lists cached before the canceled appointments were included', async () => {
+        const { id } = await createWithClient();
+        await fakeCacheProvider.save('provider-appointments:v2:America/Sao_Paulo:provider:2020-5-20', [{ id: 'old' }]);
+
+        expect(await listProviderAppointmentsService.execute(day)).toMatchObject([{ id, canceled_at: null }]);
+    });
+
+    it('should list the active appointment before the canceled ones, from the last canceled to the first', async () => {
+        const at = (hour: number) => new Date(2020, 4, 20, hour);
+        const create = (hour: number, userId: string) =>
+            fakeAppointmentsRepository.create({ providerId: 'provider', userId, date: at(hour) });
+        const createCanceled = async (hour: number, userId: string, canceledAt: Date) => {
+            const { id } = await create(hour, userId);
+            await fakeAppointmentsRepository.cancel(id, userId, canceledAt);
+            return id;
+        };
+
+        const nextHour = await create(10, 'client');
+        const older = await createCanceled(9, 'client', at(5));
+        const newer = await createCanceled(9, 'other-client', at(6));
+        const active = await create(9, 'client');
+        const firstHour = await createCanceled(8, 'client', at(4));
+
+        const appointments = await listProviderAppointmentsService.execute(day);
+
+        expect(appointments.map(({ id, canceled_at }) => [id, canceled_at])).toEqual([
+            [firstHour, at(4)],
+            [active.id, null],
+            [newer, at(6)],
+            [older, at(5)],
+            [nextHour.id, null],
+        ]);
+    });
+
     it('should return the time in the business time zone', async () => {
         await fakeAppointmentsRepository.create({
             providerId: 'provider',
@@ -108,7 +143,7 @@ describe('ListProviderAppointments', () => {
             email: 'johndoe@exemple.com',
             password: '123456',
         });
-        const createAppointment = new CreateAppointmentService(fakeAppointmentsRepository, new FakeNotificationRepository(), fakeCacheProvider, fakeUsersRepository);
+        const createAppointment = new CreateAppointmentService(fakeAppointmentsRepository, new FakeNotificationRepository(), fakeCacheProvider, fakeUsersRepository, new FakeAttemptLimiterProvider());
         const providerDay = { ...day, providerId: provider.id };
 
         expect(await listProviderAppointmentsService.execute(providerDay)).toEqual([]);

@@ -1,4 +1,4 @@
-import { startOfHour, isBefore, getHours, format, getYear, getMonth, getDate } from 'date-fns';
+import { startOfHour, isBefore, isValid, getHours, format, getYear, getMonth, getDate } from 'date-fns';
 import { injectable, inject } from 'tsyringe';
 
 import AppError from '../../../shared/error/AppError';
@@ -10,6 +10,8 @@ import INotificationRepository from '@modules/notifications/repositories/INotifi
 import providerAppointmentsCacheKey from '../utils/providerAppointmentsCacheKey';
 import ICacheProvider from '@shared/container/providers/CacheProvider/models/ICacheProvider';
 import IUserRepository from '@modules/users/repositories/IUserRepository';
+import IAttemptLimiterProvider from '@shared/container/providers/AttemptLimiterProvider/models/IAttemptLimiterProvider';
+import { bookingByUser } from '../utils/attempts';
 
 
 interface IRequest {
@@ -33,27 +35,32 @@ class CreateAppointmentService {
 
         @inject('UserRepository')
         private userRepository: IUserRepository,
+
+        @inject('AttemptLimiterProvider')
+        private attemptLimiter: IAttemptLimiterProvider,
     ) { }
 
     public async execute({ date, providerId, userId }: IRequest): Promise<Appointment> {
         const appointmentDate = startOfHour(date);
-        
-        const findAppointmentInSameDate = await this.appointmentsRepository.findByDate(
-            appointmentDate,
-            providerId,
-        );
 
         if (userId === providerId) {
             throw new AppError("You can't create appointment with yourself");
         }
 
-        if (isBefore(appointmentDate, Date.now())) {
+        // Inválida: a primeira hora que o Date aceita, no ano -271821, fica fora do limite ao arredondar.
+        if (!isValid(appointmentDate) || isBefore(appointmentDate, Date.now())) {
            throw new AppError("You cant't create an appointment on a past date. ");
         }   
 
         if (getHours(appointmentDate) < 8 || getHours(appointmentDate) > 17) {
            throw new AppError("You can't create an appointments between 8am and 5pm");
         }
+
+        // Depois do passado: o Postgres não aceita datas muito antigas.
+        const findAppointmentInSameDate = await this.appointmentsRepository.findByDate(
+            appointmentDate,
+            providerId,
+        );
 
         if (findAppointmentInSameDate) {
             throw new AppointmentAlreadyBookedError();
@@ -73,6 +80,9 @@ class CreateAppointmentService {
         if (userAppointmentInSameDate) {
             throw new UserAlreadyBookedError();
         }
+
+        // Só aqui, para o pedido recusado acima não contar.
+        await this.attemptLimiter.hit(bookingByUser(userId));
 
         const appointment = await this.appointmentsRepository.create({
             providerId,

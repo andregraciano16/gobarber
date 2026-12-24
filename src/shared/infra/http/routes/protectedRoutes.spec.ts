@@ -16,6 +16,8 @@ const protectedRoutes = [
     ['PUT', '/profile'],
     ['PATCH', '/users/avatar'],
     ['POST', '/appointments'],
+    ['GET', '/appointments'],
+    ['PATCH', `/appointments/${id}/cancel`],
     ['GET', '/appointments/me'],
     ['GET', '/providers'],
     ['GET', `/providers/${id}/month-availability`],

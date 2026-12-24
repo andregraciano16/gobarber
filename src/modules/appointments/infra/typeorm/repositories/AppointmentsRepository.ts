@@ -1,4 +1,4 @@
-import { Repository, Raw, QueryFailedError } from 'typeorm';
+import { Repository, Raw, IsNull, MoreThan, QueryFailedError } from 'typeorm';
 import AppDataSource from '@shared/infra/typeorm/data-source';
 import IAppointmentRepository from '@modules/appointments/repositories/IAppointmentsRepository';
 import AppointmentAlreadyBookedError from '@modules/appointments/errors/AppointmentAlreadyBookedError';
@@ -25,19 +25,32 @@ class AppointmentsRepository implements IAppointmentRepository {
         this.ormRepository = AppDataSource.getRepository(Appointment);
     }
 
+    public async findById(id: string): Promise<Appointment | undefined> {
+        const findAppointment = await this.ormRepository.findOne({ where: { id } });
+        return findAppointment ?? undefined;
+    }
+
     public async findByDate(date: Date, providerId: string): Promise<Appointment | undefined> {
         
         const findAppointment = await this.ormRepository.findOne({
-            where: { date, providerId },
+            where: { date, providerId, canceledAt: IsNull() },
         });
         return findAppointment ?? undefined;
     }
 
     public async findByDateFromUser(date: Date, userId: string): Promise<Appointment | undefined> {
         const findAppointment = await this.ormRepository.findOne({
-            where: { date, userId },
+            where: { date, userId, canceledAt: IsNull() },
         });
         return findAppointment ?? undefined;
+    }
+
+    public async findAllFromUserAfter(userId: string, date: Date): Promise<Appointment[]> {
+        return this.ormRepository.find({
+            where: { userId, date: MoreThan(date), canceledAt: IsNull() },
+            relations: ['provider'],
+            order: { date: 'ASC' },
+        });
     }
 
     public async findAllInMonthFromProvider({ providerId, month, year }: IFindAllInMonthFromProviderDTO): Promise<Appointment[]>{
@@ -49,12 +62,13 @@ class AppointmentsRepository implements IAppointmentRepository {
                     (dateFieldName: string) => `to_char(${dateFieldName}, 'MM-YYYY') = :monthYear`,
                     { monthYear: `${parsedMonth}-${year}` },
                 ),
+                canceledAt: IsNull(),
             }
         });
         return appointment;
     }
 
-    public async findAllInDayFromProvider({ providerId, month, year, day }: IFindAllInDayFromProviderDTO): Promise<Appointment[]>{
+    public async findAllInDayFromProvider({ providerId, month, year, day, includeCanceled }: IFindAllInDayFromProviderDTO): Promise<Appointment[]>{
         
         const parsedMonth = String(month).padStart(2, '0');
         const parsedDay = String(day).padStart(2, '0');
@@ -65,10 +79,12 @@ class AppointmentsRepository implements IAppointmentRepository {
                     (dateFieldName: string) => `to_char(${dateFieldName}, 'DD-MM-YYYY') = :dayMonthYear`,
                     { dayMonthYear: `${parsedDay}-${parsedMonth}-${year}` },
                 ),
+                ...(!includeCanceled && { canceledAt: IsNull() }),
             },
             relations: ['user'],
             order: {
                 date:"ASC",
+                canceledAt: { direction: 'DESC', nulls: 'FIRST' },
             },
         });
         
@@ -90,6 +106,11 @@ class AppointmentsRepository implements IAppointmentRepository {
             throw err;
         }
         return appointment;
+    }
+
+    public async cancel(id: string, userId: string, canceledAt: Date): Promise<boolean> {
+        const { affected } = await this.ormRepository.update({ id, userId, canceledAt: IsNull() }, { canceledAt });
+        return affected === 1;
     }
 }
 

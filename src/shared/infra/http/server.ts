@@ -6,20 +6,19 @@ import '@shared/container';
 import 'express-async-errors';
 import initializeDataSource from '../typeorm';
 
-import express, { Request, Response, NextFunction } from 'express';
+import express from 'express';
 import cors from 'cors';
 import { container } from 'tsyringe';
-import { MulterError } from 'multer';
 
 import {errors} from 'celebrate';
 
 import routes from './routes';
 import uploadConfig from '../../../config/upload';
 import proxyConfig from '../../../config/proxy';
-import AppError from '../../error/AppError';
 import IMailProvider from '../../container/providers/MailProvider/models/IMailProvider';
 import createRateLimiter from './middlewares/rateLimiter';
 import createIgnoredProxyWarning from './middlewares/warnIgnoredProxy';
+import errorHandler from './middlewares/errorHandler';
 
 const app = express();
 app.set('trust proxy', proxyConfig.trustProxyHops);
@@ -44,34 +43,7 @@ app.use(routes);
 
 app.use(errors());
 
-app.use(
-    // eslint-disable-next-line @typescript-eslint/no-unused-vars -- Express só reconhece error handler com 4 parâmetros
-    (err: Error, request: Request, response: Response, next: NextFunction) => {
-        if (err instanceof AppError) {
-            if (err.retryAfter !== undefined) {
-                response.setHeader('Retry-After', err.retryAfter);
-            }
-            return response.status(err.statusCode).json({
-                status: 'error',
-                message: err.message,
-                // Ausente do JSON quando indefinido.
-                retryAfter: err.retryAfter,
-            });
-        }
-        if (err instanceof MulterError) {
-            const statusCode = err.code === 'LIMIT_FILE_SIZE' ? 413 : 400;
-            return response.status(statusCode).json({
-                status: 'error',
-                message: err.code === 'LIMIT_FILE_SIZE' ? 'File too large (max 2MB)' : 'Invalid upload',
-            });
-        }
-        console.error(err);
-        return response.status(500).json({
-            status: 'error',
-            message: 'Internal server error',
-        });
-    },
-);
+app.use(errorHandler);
 
 initializeDataSource()
     .then(() => {
