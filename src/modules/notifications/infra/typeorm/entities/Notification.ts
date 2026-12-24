@@ -4,9 +4,11 @@ import {
     PrimaryGeneratedColumn,
     CreateDateColumn,
     UpdateDateColumn,
+    Index,
 } from 'typeorm';
 
 @Entity('notifications')
+@Index('NotificationUnreadByRecipient', ['recipient_id', 'created_at'], { where: '"read" = false' })
 class Notification {
     @PrimaryGeneratedColumn('uuid')
     id: string;
