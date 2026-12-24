@@ -17,6 +17,12 @@ let fakeCacheProvider: FakeCacheProvider;
 let fakeUsersRepository: FakeUsersRepository;
 let provider: User;
 
+async function createProvider(name: string, email: string): Promise<User> {
+    const user = await fakeUsersRepository.create({ name, email, password: '123456' });
+    await fakeUsersRepository.promoteToProvider(user.id);
+    return user;
+}
+
 describe('CreateAppointment', () => {
 
     afterEach(() => {
@@ -24,15 +30,11 @@ describe('CreateAppointment', () => {
     });
 
     beforeEach(async () => {
-        fakeAppointmentRepository = new FakeAppointmentsRepository();
+        fakeUsersRepository = new FakeUsersRepository();
+        fakeAppointmentRepository = new FakeAppointmentsRepository(fakeUsersRepository);
         fakeNotificationRepository = new FakeNotificationRepository();
         fakeCacheProvider = new FakeCacheProvider();
-        fakeUsersRepository = new FakeUsersRepository();
-        provider = await fakeUsersRepository.create({
-            name: 'Provider',
-            email: 'provider@example.com',
-            password: '123456',
-        });
+        provider = await createProvider('Provider', 'provider@example.com');
         createAppointment = new CreateAppointmentService(
             fakeAppointmentRepository,
             fakeNotificationRepository,
@@ -152,11 +154,7 @@ describe('CreateAppointment', () => {
     it('should not be able to create two appointments for the same user on the same time', async () => {
         const now = new Date(2020, 4, 10, 12).getTime();
         jest.spyOn(Date, 'now').mockReturnValue(now);
-        const otherProvider = await fakeUsersRepository.create({
-            name: 'Other Provider',
-            email: 'other@example.com',
-            password: '123456',
-        });
+        const otherProvider = await createProvider('Other Provider', 'other@example.com');
         await createAppointment.execute({
             date: new Date(2020, 4, 10, 13),
             userId: 'user',
@@ -187,11 +185,7 @@ describe('CreateAppointment', () => {
         const now = new Date(2020, 4, 10, 12).getTime();
         jest.spyOn(Date, 'now').mockReturnValue(now);
         const date = new Date(2020, 4, 10, 13);
-        const otherProvider = await fakeUsersRepository.create({
-            name: 'Other Provider',
-            email: 'other@example.com',
-            password: '123456',
-        });
+        const otherProvider = await createProvider('Other Provider', 'other@example.com');
         await createAppointment.execute({ date, userId: 'user', providerId: provider.id });
         await createAppointment.execute({ date, userId: 'other-user', providerId: otherProvider.id });
 
@@ -204,11 +198,7 @@ describe('CreateAppointment', () => {
         const now = new Date(2020, 4, 10, 12).getTime();
         jest.spyOn(Date, 'now').mockReturnValue(now);
         const date = new Date(2020, 4, 10, 13);
-        const otherProvider = await fakeUsersRepository.create({
-            name: 'Other Provider',
-            email: 'other@example.com',
-            password: '123456',
-        });
+        const otherProvider = await createProvider('Other Provider', 'other@example.com');
         const findByDateFromUser = jest.spyOn(fakeAppointmentRepository, 'findByDateFromUser');
         const createNotification = jest.spyOn(fakeNotificationRepository, 'create');
         const invalidate = jest.spyOn(fakeCacheProvider, 'invalidate');
@@ -237,11 +227,7 @@ describe('CreateAppointment', () => {
 
     it('should be able to create appointments for the same user on different times', async () => {
         jest.spyOn(Date, 'now').mockReturnValue(new Date(2020, 4, 10, 12).getTime());
-        const otherProvider = await fakeUsersRepository.create({
-            name: 'Other Provider',
-            email: 'other@example.com',
-            password: '123456',
-        });
+        const otherProvider = await createProvider('Other Provider', 'other@example.com');
 
         await createAppointment.execute({
             date: new Date(2020, 4, 10, 13),
@@ -261,11 +247,7 @@ describe('CreateAppointment', () => {
         const now = new Date(2020, 4, 10, 12).getTime();
         jest.spyOn(Date, 'now').mockReturnValue(now);
         const date = new Date(2020, 4, 10, 13);
-        const otherProvider = await fakeUsersRepository.create({
-            name: 'Other Provider',
-            email: 'other@example.com',
-            password: '123456',
-        });
+        const otherProvider = await createProvider('Other Provider', 'other@example.com');
 
         await createAppointment.execute({ date, userId: 'user', providerId: provider.id });
         const appointment = await createAppointment.execute({
@@ -293,11 +275,7 @@ describe('CreateAppointment', () => {
     it('should keep the time booked for everyone when the provider canceled, but free the user for another provider', async () => {
         jest.spyOn(Date, 'now').mockReturnValue(new Date(2020, 4, 10, 12).getTime());
         const date = new Date(2020, 4, 10, 13);
-        const otherProvider = await fakeUsersRepository.create({
-            name: 'Other provider',
-            email: 'other-provider@example.com',
-            password: '123456',
-        });
+        const otherProvider = await createProvider('Other provider', 'other-provider@example.com');
         const { id } = await createAppointment.execute({ date, userId: 'user', providerId: provider.id });
         await fakeAppointmentRepository.cancelByProvider(id, provider.id, new Date());
 
@@ -573,6 +551,53 @@ describe('CreateAppointment', () => {
         expect(createAppointmentSpy).not.toHaveBeenCalled();
         expect(createNotification).not.toHaveBeenCalled();
         expect(invalidate).not.toHaveBeenCalled();
+    });
+
+    it('should refuse who is not a provider before a booked time or a closed day, without counting', async () => {
+        jest.spyOn(Date, 'now').mockReturnValue(new Date(2020, 4, 10, 12).getTime());
+        const book = (hour: number, day = 11) =>
+            createAppointment.execute({ date: new Date(2020, 4, day, hour), userId: 'user', providerId: provider.id });
+        await book(13);
+        await fakeAppointmentRepository.closeDay(provider.id, '2020-05-12', new Date(Date.now()));
+        fakeUsersRepository.setProvider(provider.id, false);
+        const create = jest.spyOn(fakeAppointmentRepository, 'create');
+
+        for (let attempt = 0; attempt < 25; attempt += 1) {
+            for (const promise of [book(13), book(14), book(13, 12)]) {
+                await expect(promise).rejects.toMatchObject({ message: 'Provider not found', statusCode: 400 });
+            }
+        }
+
+        expect(create).not.toHaveBeenCalled();
+        await fakeUsersRepository.promoteToProvider(provider.id);
+        await expect(book(14)).resolves.toHaveProperty('id');
+    });
+
+    it('should refuse who stops being a provider after the previous check, without notifying', async () => {
+        jest.spyOn(Date, 'now').mockReturnValue(new Date(2020, 4, 10, 12).getTime());
+        const createNotification = jest.spyOn(fakeNotificationRepository, 'create');
+        jest.spyOn(fakeAppointmentRepository, 'findByDateFromUser').mockImplementationOnce(async () => {
+            await fakeAppointmentRepository.removeProvider(provider.id, new Date(Date.now()));
+            return undefined;
+        });
+
+        await expect(
+            createAppointment.execute({ date: new Date(2020, 4, 10, 13), userId: 'user', providerId: provider.id }),
+        ).rejects.toMatchObject({ message: 'Provider not found', statusCode: 400 });
+        expect(createNotification).not.toHaveBeenCalled();
+    });
+
+    it('should let a provider book with another one', async () => {
+        jest.spyOn(Date, 'now').mockReturnValue(new Date(2020, 4, 10, 12).getTime());
+        const otherProvider = await createProvider('Other Provider', 'other@example.com');
+
+        await expect(
+            createAppointment.execute({
+                date: new Date(2020, 4, 10, 13),
+                userId: otherProvider.id,
+                providerId: provider.id,
+            }),
+        ).resolves.toMatchObject({ userId: otherProvider.id });
     });
 
     it('should create the appointment with Redis down', async () => {

@@ -21,6 +21,7 @@ const HOUR = 60 * 60 * 1000;
 
 describe('appointments routes', () => {
     let server: Server;
+    let users: FakeUserRepository;
     let appointments: FakeAppointmentsRepository;
     let client: { id: string; token: string };
     let provider: { id: string; token: string };
@@ -58,7 +59,7 @@ describe('appointments routes', () => {
     });
 
     beforeAll(async () => {
-        const users = new FakeUserRepository();
+        users = new FakeUserRepository();
         const createUser = async (email: string) => {
             const user = await users.create({ name: email, email, password: 'hash' });
             return { id: user.id, token: createSessionToken(user.id, user.password) };
@@ -66,12 +67,15 @@ describe('appointments routes', () => {
         client = await createUser('client@example.com');
         provider = await createUser('provider@example.com');
         other = await createUser('other@example.com');
+        // Só o cliente não é barbeiro.
+        await users.promoteToProvider(provider.id);
+        await users.promoteToProvider(other.id);
         container.registerInstance('UserRepository', users);
         container.registerInstance('NotificationRepository', new FakeNotificationRepository());
     });
 
     beforeEach(() => {
-        appointments = new FakeAppointmentsRepository();
+        appointments = new FakeAppointmentsRepository(users);
         container.registerInstance('AppointmentsRepository', appointments);
         container.registerInstance('CacheProvider', new FakeCacheProvider());
         container.registerInstance('AttemptLimiterProvider', new FakeAttemptLimiterProvider());
@@ -239,7 +243,7 @@ describe('appointments routes', () => {
         });
 
         it('should refuse to close a past day', async () => {
-            expect(await send('PUT', '/closed-days/2020-05-10')).toEqual({
+            expect(await send('PUT', '/closed-days/2020-05-10', { token: provider.token })).toEqual({
                 status: 400,
                 body: { status: 'error', message: 'Past days cannot be closed' },
             });
@@ -250,17 +254,17 @@ describe('appointments routes', () => {
             '0000-01-01', '2026-1-1', '20261229', '29-12-2026', '2026-12-29T12:00:00Z', 'amanhã',
         ])('should refuse the day %s', async text => {
             for (const method of ['PUT', 'DELETE']) {
-                expect(await send(method, `/closed-days/${encodeURIComponent(text)}`)).toMatchObject(invalid('params', 'day'));
+                expect(await send(method, `/closed-days/${encodeURIComponent(text)}`, { token: provider.token })).toMatchObject(invalid('params', 'day'));
             }
         });
 
         it('should refuse to close a day too far, but still reopen it', async () => {
             for (const text of ['9999-12-31', '2096-02-29']) {
-                expect(await send('PUT', `/closed-days/${text}`)).toEqual({
+                expect(await send('PUT', `/closed-days/${text}`, { token: provider.token })).toEqual({
                     status: 400,
                     body: { status: 'error', message: 'Days can only be closed up to 1 year ahead' },
                 });
-                expect(await send('DELETE', `/closed-days/${text}`)).toEqual({ status: 204, body: '' });
+                expect(await send('DELETE', `/closed-days/${text}`, { token: provider.token })).toEqual({ status: 204, body: '' });
             }
         });
     });
@@ -388,8 +392,66 @@ describe('appointments routes', () => {
         },
     );
 
-    const dayPaths = ['/appointments/me', `/providers/${randomUUID()}/day-availability`];
-    const paths = [...dayPaths, `/providers/${randomUUID()}/month-availability`, '/closed-days'];
+    describe('only providers', () => {
+        const query = 'year=2028&month=2&day=1';
+        const forbidden = { status: 403, body: { status: 'error', message: 'Only providers can access this resource' } };
+        const notFound = (status: number) => ({ status, body: { status: 'error', message: 'Provider not found' } });
+        const date = new Date();
+        date.setDate(date.getDate() + 1);
+        date.setHours(12, 0, 0, 0);
+
+        it.each([
+            ['GET', `/appointments/me?${query}`, 200],
+            ['GET', `/closed-days?${query}`, 200],
+            ['PUT', '/closed-days/2028-02-01', 400],
+            ['DELETE', '/closed-days/2028-02-01', 204],
+            ['PUT', '/closed-days/abc', 400],
+        ])('%s %s should answer 403 to a client and follow the promotion with the same token', async (method, path, status) => {
+            expect(await send(method, path)).toEqual(forbidden);
+
+            users.setProvider(client.id, true);
+            expect(await send(method, path)).toMatchObject({ status });
+
+            users.setProvider(client.id, false);
+            expect(await send(method, path)).toEqual(forbidden);
+            // A sessão continua valendo.
+            expect(await send('GET', '/appointments')).toMatchObject({ status: 200 });
+        });
+
+        it('should list only the providers, except the own', async () => {
+            const list = async (token: string) =>
+                (await send('GET', '/providers', { token })).body.map(({ id }: { id: string }) => id);
+
+            expect(await list(client.token)).toEqual([provider.id, other.id]);
+            expect(await list(provider.token)).toEqual([other.id]);
+        });
+
+        it('should not find who is not a provider in the availability nor to book', async () => {
+            for (const id of [client.id, randomUUID()]) {
+                for (const list of ['day-availability', 'month-availability']) {
+                    expect(await send('GET', `/providers/${id}/${list}?${query}`)).toEqual(notFound(404));
+                }
+                expect(
+                    await send('POST', '/appointments', { token: provider.token, body: { providerId: id, date } }),
+                ).toEqual(notFound(400));
+            }
+        });
+
+        it('should keep canceling and releasing by who owns the appointment', async () => {
+            const { id } = await appointments.create({ providerId: other.id, userId: client.id, date });
+            users.setProvider(other.id, false);
+
+            expect(await send('PATCH', `/appointments/${id}/cancel`, { token: other.token })).toMatchObject({ status: 204 });
+            expect(await send('PATCH', `/appointments/${id}/release`, { token: other.token })).toMatchObject({ status: 204 });
+            users.setProvider(other.id, true);
+        });
+    });
+
+    // ":provider" vira o id do prestador, que ainda não existe aqui.
+    const dayPaths = ['/appointments/me', '/providers/:provider/day-availability'];
+    const paths = [...dayPaths, '/providers/:provider/month-availability', '/closed-days'];
+    const list = (path: string, query: string) =>
+        send('GET', `${path.replace(':provider', other.id)}?${query}`, { token: provider.token });
 
     describe.each(paths)('GET %s', path => {
         it.each([
@@ -398,7 +460,7 @@ describe('appointments routes', () => {
             ['year=9999&month=12&day=31', 'the last year'],
             ['year=2028&month=2&day=1&other=1&other=2', 'extra parameters'],
         ])('should accept %s (%s)', async query => {
-            expect(await send('GET', `${path}?${query}`)).toMatchObject({ status: 200 });
+            expect(await list(path, query)).toMatchObject({ status: 200 });
         });
 
         it.each([
@@ -414,7 +476,7 @@ describe('appointments routes', () => {
             ['year=2028&month=2&month=2&day=1', 'month'],
             ['year=2028&month[]=2&day=1', 'month'],
         ])('should refuse %s', async (query, field) => {
-            expect(await send('GET', `${path}?${query}`)).toMatchObject(invalid('query', field));
+            expect(await list(path, query)).toMatchObject(invalid('query', field));
         });
     });
 
@@ -430,7 +492,7 @@ describe('appointments routes', () => {
             'day=31&month=2&year=2028',
             'year=2028&month=2&day=1&day=1',
         ])('should refuse %s', async query => {
-            expect(await send('GET', `${path}?${query}`)).toMatchObject(invalid('query', 'day'));
+            expect(await list(path, query)).toMatchObject(invalid('query', 'day'));
         });
     });
 });

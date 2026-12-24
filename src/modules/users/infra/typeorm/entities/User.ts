@@ -26,6 +26,11 @@ class User {
     @Column()
     avatar: string;
 
+    // Barbeiro: aparece na lista e recebe agendamentos. Só o comando do dono muda.
+    @Column({ name: 'is_provider', type: 'boolean', default: false })
+    @Expose({ name: 'is_provider' })
+    isProvider: boolean;
+
     @CreateDateColumn({ name: 'created_at' })
     createdAt: Date;
 

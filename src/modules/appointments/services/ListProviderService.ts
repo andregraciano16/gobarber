@@ -19,8 +19,8 @@ class ListProviderService {
     ) { }
 
     public async execute({ userId }: IRequest): Promise<IProviderDTO[]> {
-        // "public" separa das listas de versões antigas, que não expiravam e contêm e-mails.
-        const cacheKey: ListKey = `providers-list:public:${userId}`;
+        // "v2" separa das listas de versões antigas, que trazem todos os usuários (e as mais velhas, os e-mails).
+        const cacheKey: ListKey = `providers-list:v2:${userId}`;
 
         let providers = await this.cacheProvider.recover<IProviderDTO[]>(cacheKey);
 

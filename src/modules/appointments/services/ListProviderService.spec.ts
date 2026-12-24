@@ -8,6 +8,12 @@ let fakeUsersRepository: FakeUsersRepository;
 let listProvider: ListProviderService;
 let fakeCacheProvider: FakeCacheProvider;
 
+async function createProvider(name: string, email: string) {
+    const user = await fakeUsersRepository.create({ name, email, password: '123456' });
+    await fakeUsersRepository.promoteToProvider(user.id);
+    return user;
+}
+
 describe('ListProvider', () => {
 
     beforeEach(() => {
@@ -21,23 +27,10 @@ describe('ListProvider', () => {
 
     it('should be able to list providers', async () => {
 
-        const user1 = await fakeUsersRepository.create({
-            name: 'John Doe',
-            email: 'Johndoe@exemple.com',
-            password: '123456',
-        });
-
-        const user2 = await fakeUsersRepository.create({
-            name: 'John Trê',
-            email: 'Johntre@exemple.com',
-            password: '123456',
-        });
-
-        const loggedUser = await fakeUsersRepository.create({
-            name: 'John Qua',
-            email: 'Johnqua@exemple.com',
-            password: '123456',
-        });
+        const user1 = await createProvider('John Doe', 'Johndoe@exemple.com');
+        const user2 = await createProvider('John Trê', 'Johntre@exemple.com');
+        const loggedUser = await createProvider('John Qua', 'Johnqua@exemple.com');
+        await fakeUsersRepository.create({ name: 'Client', email: 'client@exemple.com', password: '123456' });
 
         const providers = await listProvider.execute({
             userId: loggedUser.id,
@@ -51,11 +44,7 @@ describe('ListProvider', () => {
     });
 
     it('should return only public data, from the database and from the cache', async () => {
-        const provider = await fakeUsersRepository.create({
-            name: 'John Doe',
-            email: 'johndoe@exemple.com',
-            password: '123456',
-        });
+        const provider = await createProvider('John Doe', 'johndoe@exemple.com');
         await fakeUsersRepository.update(provider.id, { avatar: 'avatar.png' });
         provider.avatar = 'avatar.png';
 
@@ -67,24 +56,21 @@ describe('ListProvider', () => {
         expect(findAllProviders).toHaveBeenCalledTimes(1);
     });
 
-    it('should ignore lists cached before the emails were hidden', async () => {
-        await fakeCacheProvider.save('providers-list:logged-user', [
-            { id: 'provider', name: 'John Doe', email: 'johndoe@exemple.com', avatar_url: null },
-        ]);
+    it.each(['providers-list:logged-user', 'providers-list:public:logged-user'] as const)(
+        'should ignore the list of an older version cached in %s',
+        async key => {
+            await fakeCacheProvider.save(key, [
+                { id: 'client', name: 'John Doe', email: 'johndoe@exemple.com', avatar_url: null },
+            ]);
 
-        const providers = await listProvider.execute({ userId: 'logged-user' });
-
-        expect(JSON.stringify(providers)).not.toContain('johndoe@exemple.com');
-    });
+            expect(await listProvider.execute({ userId: 'logged-user' })).toEqual([]);
+        },
+    );
 
     it('should list again after the providers cache is invalidated', async () => {
         expect(await listProvider.execute({ userId: 'logged-user' })).toEqual([]);
 
-        const provider = await fakeUsersRepository.create({
-            name: 'John Doe',
-            email: 'johndoe@exemple.com',
-            password: '123456',
-        });
+        const provider = await createProvider('John Doe', 'johndoe@exemple.com');
         await fakeCacheProvider.invalidatePrefix('providers-list');
 
         expect(await listProvider.execute({ userId: 'logged-user' })).toEqual([
@@ -98,11 +84,7 @@ describe('ListProvider', () => {
         const service = new ListProviderService(fakeUsersRepository, new RedisCacheProvider(client.asRedis()));
         client.disconnect();
 
-        const provider = await fakeUsersRepository.create({
-            name: 'John Doe',
-            email: 'johndoe@exemple.com',
-            password: '123456',
-        });
+        const provider = await createProvider('John Doe', 'johndoe@exemple.com');
 
         expect(await service.execute({ userId: 'logged-user' })).toEqual([
             { id: provider.id, name: 'John Doe', avatar_url: null },

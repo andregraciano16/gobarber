@@ -193,6 +193,7 @@ describe('ListProviderAppointments', () => {
             email: 'johndoe@exemple.com',
             password: '123456',
         });
+        await fakeUsersRepository.promoteToProvider(provider.id);
         const createAppointment = new CreateAppointmentService(fakeAppointmentsRepository, new FakeNotificationRepository(), fakeCacheProvider, fakeUsersRepository, new FakeAttemptLimiterProvider());
         const providerDay = { ...day, providerId: provider.id };
 

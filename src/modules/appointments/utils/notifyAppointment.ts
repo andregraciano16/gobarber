@@ -25,7 +25,7 @@ function logFailure(message: string, err: unknown): void {
 }
 
 // O nome é digitado pelo usuário: sem caracteres invisíveis ou de direção, em uma linha e curto.
-function cleanName(name = ''): string {
+export function cleanName(name = ''): string {
     const visible = name.replace(/\p{Cc}/gu, ' ').replace(INVISIBLE, '').replace(/\s+/g, ' ').trim();
     // Por code points, para o corte não partir um emoji ao meio.
     const characters = Array.from(visible);

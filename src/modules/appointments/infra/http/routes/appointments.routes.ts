@@ -2,6 +2,7 @@ import { Router } from 'express';
 import { celebrate, Segments, Joi } from 'celebrate';
 
 import ensureAuthenticated from '../../../../users/infra/http/middlewares/ensureAuthenticated';
+import ensureProvider from '../../../../users/infra/http/middlewares/ensureProvider';
 import AppointmentsController from '../controllers/AppointmentsController';
 import ProviderAppointmentsController from '../controllers/ProviderAppointmentsController';
 import CanceledAppointmentsController from '../controllers/CanceledAppointmentsController';
@@ -39,6 +40,7 @@ appointmentsRouter.post('/',
     appointmentsController.create
  );
 appointmentsRouter.get('/me',
+    ensureProvider,
     celebrate({
         [Segments.QUERY]: dayQuery,
     }),

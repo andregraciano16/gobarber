@@ -39,6 +39,17 @@
 - Se a senha mudar enquanto outra troca de senha ou de e-mail está em andamento, esta é recusada como senha atual incorreta.
 
 
+# Barbeiros
+
+**RN**
+
+- Todo cadastro começa como cliente. Só o dono torna alguém barbeiro (o prestador, neste documento), pelo [comando](#comando-dos-barbeiros); a API não aceita o campo no cadastro nem no perfil.
+- O barbeiro continua podendo agendar como cliente com outros barbeiros.
+- Só barbeiros aparecem na lista, têm disponibilidade, recebem agendamentos, veem a agenda e fecham dias.
+- Promover ou remover vale na requisição seguinte, sem precisar entrar de novo.
+- Quem tem agendamento futuro ativo na agenda não pode deixar de ser barbeiro, nem com um agendamento feito no mesmo instante.
+- Quem deixou de ser barbeiro ainda cancela e libera os horários da agenda que teve.
+
 # Painel do prestador
 
 **RF**
@@ -73,7 +84,7 @@
 
 **RF**
 
-- O usuário deve poder listar todos os prestadores de serviço cadastrados.
+- O usuário deve poder listar todos os prestadores de serviço cadastrados, menos ele mesmo.
 - O usuário deve poder listar todos os dias de um mês com pelo menos um horário disponível de um prestador.
 - O usuário deve poder listar horários disponíveis em um dia específico de um prestador.
 - O usuário deve poder realizar um novo agendamento com um prestador.
@@ -102,24 +113,26 @@
 
 ## Rotas
 
-Todas exigem login.
+Todas exigem login. `GET /appointments/me` e as de `/closed-days` são só para barbeiros: aos outros, respondem 403 com `Only providers can access this resource`, e a sessão continua valendo.
 
 | Rota | Resposta |
 | --- | --- |
 | `GET /appointments` | Próximos agendamentos ativos do cliente, do mais próximo ao mais distante: `id`, `date` (ISO 8601 em UTC), `local_date` ("yyyy-MM-dd") e `time` ("HH:mm") no fuso do negócio, `cancelable` (ainda está no prazo) e `provider` (`id`, `name` e `avatar_url`, ou `null` se foi excluído) |
 | `GET /appointments?include_canceled=true` | O mesmo, mais os cancelados pelo prestador desde o início do dia de hoje, com `cancelable` falso. Cada item ganha `canceled_by_provider`. `false` equivale a não enviar o parâmetro |
-| `POST /appointments` | Cria o agendamento. `providerId` e `date` são obrigatórios |
+| `POST /appointments` | Cria o agendamento. `providerId` e `date` são obrigatórios; 400 com `Provider not found` se ele não existe ou não é barbeiro |
 | `PATCH /appointments/:id/cancel` | 204 sem corpo, também se já estava cancelado; 404 se não existe ou se quem pede não é o cliente nem o prestador dele; 400 fora do prazo de quem pede |
 | `PATCH /appointments/:id/release` | Libera o horário que o prestador cancelou. 204 sem corpo, também se já estava livre (liberado antes ou cancelado pelo cliente); 404 se não existe ou se quem pede não é o prestador dele; 400 se está ativo ou se o horário já começou |
 | `GET /appointments/me?year=&month=&day=` | Agenda do prestador no dia. `canceled_at` é `null` nos ativos, `canceled_by_provider` diz se foi o prestador que cancelou, e `slot_released`, se ele liberou o horário ou se o cancelamento veio do fechamento do dia |
 | `GET /closed-days?year=&month=` | Dias que o usuário fechou no mês, em ordem: `["2026-12-29", ...]` |
 | `PUT /closed-days/:day` | Fecha o dia ("yyyy-MM-dd") na agenda de quem pede. 204 sem corpo, também se já estava fechado, sem avisar de novo; 400 se o dia já passou ou está a mais de 1 ano |
 | `DELETE /closed-days/:day` | Reabre o dia. 204 sem corpo, também se já estava aberto |
-| `GET /providers/:providerId/month-availability?year=&month=` | Dias do mês com horário livre; os fechados vêm indisponíveis |
-| `GET /providers/:providerId/day-availability?year=&month=&day=` | Horários do dia; no dia fechado, os 10 vêm indisponíveis |
+| `GET /providers` | Barbeiros, menos quem pede: `id`, `name` e `avatar_url` |
+| `GET /providers/:providerId/month-availability?year=&month=` | Dias do mês com horário livre; os fechados vêm indisponíveis. 404 se não existe ou não é barbeiro |
+| `GET /providers/:providerId/day-availability?year=&month=&day=` | Horários do dia; no dia fechado, os 10 vêm indisponíveis. 404 se não existe ou não é barbeiro |
 | `GET /notifications` | Até 50 notificações não lidas do usuário, da mais recente à mais antiga: `id`, `content` e `created_at` (ISO 8601 em UTC) |
 | `PATCH /notifications/read` | Marca como lidas as notificações do corpo `{"ids": [...]}` (1 a 50 UUIDs). 204 sem corpo, também se já estavam lidas; ids de outra pessoa ou inexistentes são ignorados |
 
+- O usuário devolvido por `POST /users`, `POST /sessions` (em `user`), `GET /profile`, `PUT /profile` e `PATCH /users/avatar` traz `is_provider`: se ele é barbeiro.
 - `year` (1970 a 9999), `month` (1 a 12) e `day` são inteiros obrigatórios, uma vez cada, e o dia precisa existir no mês. Outros parâmetros são ignorados.
 - `:day` segue os mesmos limites, e o dia também precisa existir.
 - Os ids são UUIDs com hifens (sem chaves nem colchetes); maiúsculas são aceitas.
@@ -135,13 +148,41 @@ Quando uma consulta ao banco falha (erro 500), o log registra só o código, a t
 3. Instale as dependências: `yarn`.
 4. Rode as migrations: `yarn migration:run`.
 5. Suba a API: `yarn dev:server` (ou `yarn build && yarn start`).
+6. Cadastre um usuário e torne-o barbeiro: `yarn provider:promote email@exemplo.com`.
+
+## Comando dos barbeiros
+
+| Desenvolvimento | Build (sem dependências de desenvolvimento) | O que faz |
+| --- | --- | --- |
+| `yarn provider:promote <e-mail>` | `node dist/shared/infra/cli/providers.js promote <e-mail>` | Torna barbeiro |
+| `yarn provider:remove <e-mail>` | `node dist/shared/infra/cli/providers.js remove <e-mail>` | Deixa de ser barbeiro |
+| `yarn provider:list` | `node dist/shared/infra/cli/providers.js list` | Lista nome e e-mail dos barbeiros |
+
+No build, `yarn provider:dist promote <e-mail>` é o mesmo que o comando com `node`. Rode na pasta do projeto: o comando usa as variáveis `DB_*` e `REDIS_*` do `.env`.
+
+- **Antes de promover, peça à pessoa que redefina a senha por "Esqueci minha senha"**, a não ser que ela confirme, por outro meio, que criou a conta e que consegue entrar. Confirmar só o e-mail não basta: o cadastro não o verifica, e outro pode ter criado a conta com o e-mail dela; promovido, ele veria a agenda e os nomes dos clientes. Redefinir encerra as sessões de quem a criou.
+- Digite o e-mail em vez de colar. Se colar, confira os símbolos: o terminal pode interpretar alguns (`$`, `&`, `;`, `|`, aspas, crases) e rodar outra coisa.
+- O que não for letra sem acento, número ou símbolo comum aparece no e-mail como `\u{43e}` (aqui, um "o" cirílico), com um aviso: pode ser uma conta que imita a de outra pessoa.
+- Maiúsculas não importam, e repetir não é erro. O código de saída é diferente de zero se o e-mail não existe, se a remoção foi recusada ou se algo falhou.
+- A remoção é recusada enquanto houver agendamento futuro ativo na agenda: o barbeiro precisa cancelá-los ou fechar os dias antes. Se ele não colaborar, veja a [remoção de emergência](#remoção-de-emergência).
+- Os dias fechados continuam gravados e voltam a valer se ele for promovido de novo.
+- O comando apaga a lista de barbeiros em cache. Sem o Redis, ele conclui e avisa: a lista pode ficar desatualizada por até 1 hora, mas a API já recusa agendar com quem foi removido.
+
+### Remoção de emergência
+
+Para tirar na hora um barbeiro mal-intencionado, mesmo com agendamentos futuros:
+
+1. No banco, com o e-mail em minúsculas: `UPDATE users SET is_provider = false WHERE email = 'email@exemplo.com';`. Confira que a resposta é `UPDATE 1`.
+2. Rode `yarn provider:remove email@exemplo.com` (ou o equivalente do build), que responde que ele não era barbeiro e apaga a lista em cache.
+
+Ele perde a agenda e deixa de receber agendamentos, mas os que já existem continuam valendo para os clientes: avise-os, porque o sistema não avisa. Ele também continua entrando na conta, recebe os avisos de cancelamento e ainda pode cancelar esses agendamentos, se tiver guardado os ids.
 
 ## Verificação automática (CI)
 
 A cada pull request (e a cada push no `master`), o GitHub Actions roda, em dois jobs:
 
 - **Verificar:** checagem de tipos, lint, testes e build.
-- **Integração:** migrations num banco vazio, os testes do limite de tentativas e do cache com Redis real e a API compilada respondendo a cadastro, login, listagem de prestadores, agendamento, cancelamento (pelo cliente e pelo prestador), liberação de horário, fechamento de dia (também simultâneo a agendamentos) e notificações.
+- **Integração:** migrations num banco vazio, os testes do limite de tentativas e do cache com Redis real e a API compilada respondendo a cadastro, login, promoção e remoção de barbeiros pelo comando (a remoção também simultânea a agendamentos), listagem, agendamento, cancelamento (pelo cliente e pelo prestador), liberação de horário, fechamento de dia (também simultâneo a agendamentos) e notificações.
 
 O resultado vermelho avisa que algo falhou, mas não bloqueia o merge.
 
@@ -225,6 +266,36 @@ Para voltar à versão anterior:
    - Horários liberados: voltariam a ficar ocupados. O comando os mantém livres, mas os agendamentos passam a constar como cancelados pelo cliente e somem da lista dele.
 4. Rode `yarn migration:revert` (se esta for a última migration). Os dias fechados que já passaram são apagados com a tabela.
 5. Suba a API antiga.
+
+**Implantação da separação entre clientes e barbeiros** (`AddIsProviderToUsers`):
+
+Antes, qualquer usuário podia receber agendamentos. A migration começa com todos como clientes: até serem promovidos, os barbeiros somem da lista e não veem a agenda. Para saber quem já tem agenda (só leitura, funciona antes e depois da migration):
+
+```sql
+SELECT u.name, u.email,
+       COUNT(*) FILTER (WHERE a.canceled_at IS NULL AND a.date > now()) AS futuros,
+       COUNT(*) AS total,
+       MAX(a.date) AS ultimo
+FROM users u JOIN appointments a ON a.provider_id = u.id
+GROUP BY u.id ORDER BY futuros DESC, u.name;
+```
+
+Ter agenda não prova que a pessoa é barbeira. Se alguém com `futuros` maior que zero não for promovido, combine com os clientes: os agendamentos continuam valendo para eles, e ninguém os vê na agenda. Essa pessoa ainda pode cancelá-los, se tiver os ids, e recebe os avisos de cancelamento.
+
+1. Com a API ainda no ar, fale com cada barbeiro: ele redefine a senha por "Esqueci minha senha" ou confirma que criou a conta e consegue entrar (veja [Comando dos barbeiros](#comando-dos-barbeiros)).
+2. Pare a API.
+3. Com o código novo instalado (e compilado, no servidor), rode `yarn migration:run`.
+4. Promova os barbeiros, um a um, e confira com `list`.
+5. Suba a API nova.
+6. Publique o web. O app não muda.
+
+Não suba a API nova com o banco antigo: ela responde 500 a tudo que envolve usuários, inclusive o login.
+
+Para voltar à versão anterior:
+
+1. Volte o web, que depende do `is_provider` da API nova.
+2. Pare a API nova e suba a antiga. Todos voltam a aparecer como barbeiros e a poder receber agendamentos.
+3. A coluna pode ficar: a API antiga a ignora, e as promoções continuam gravadas. Se precisar desfazê-la, com a API parada, anote antes o resultado de `list`: `yarn migration:revert` (se esta for a última migration) apaga as promoções.
 
 Para usar outro banco (por exemplo, um banco descartável de testes), sobrescreva a variável: `DB_NAME=outro_banco yarn migration:run`.
 
@@ -320,7 +391,7 @@ Sempre ligado, independente de `RATE_LIMIT_ENABLED`. Os números ficam em `src/c
 - Todo pedido de recuperação conta para o IP, inclusive os que já passaram do limite do e-mail.
 - No cadastro contam os sucessos e os e-mails repetidos (corpo inválido não conta).
 - Na troca de e-mail contam as trocas aceitas e os e-mails repetidos, só depois de a senha atual conferir (senha errada entra nos limites de senha). Mudar nome, senha, foto ou só a caixa do e-mail não conta.
-- No agendamento conta só o pedido que chega à gravação: o recusado por dado inválido, horário já ocupado ou dia fechado não conta. Cancelar, liberar um horário e fechar um dia não têm limite, não contam e não devolvem a vaga.
+- No agendamento conta só o pedido que chega à gravação: o recusado por dado inválido, prestador que não é barbeiro, horário já ocupado ou dia fechado não conta. Cancelar, liberar um horário e fechar um dia não têm limite, não contam e não devolvem a vaga.
 - Os limites do cadastro e da troca de e-mail só reduzem o ritmo: as respostas ainda revelam se o e-mail já existe.
 - IPv6 é agrupado por /64. As chaves do Redis (`attempts:*`) expiram sozinhas; as dos limites por IP contêm o IP, e nenhuma contém o e-mail legível.
 - Com o Redis fora do ar, a contagem continua na memória de cada processo, com os mesmos números, e um aviso é registrado no máximo uma vez por minuto.

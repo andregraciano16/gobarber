@@ -30,7 +30,11 @@ const protectedRoutes = [
     ['PATCH', '/notifications/read'],
 ];
 
+const providerRoutes = ['GET /appointments/me', 'GET /closed-days', 'PUT /closed-days/2026-12-29', 'DELETE /closed-days/2026-12-29'];
+
 describe('protected routes', () => {
+    let users: FakeUserRepository;
+    let userId: string;
     let server: Server;
     let oldTokens: string[];
     let currentToken: string;
@@ -63,9 +67,10 @@ describe('protected routes', () => {
     });
 
     beforeAll(async () => {
-        const users = new FakeUserRepository();
+        users = new FakeUserRepository();
         container.registerInstance('UserRepository', users);
         const user = await users.create({ name: 'A', email: 'a@example.com', password: 'old-hash' });
+        userId = user.id;
         const other = await users.create({ name: 'B', email: 'b@example.com', password: 'other-hash' });
 
         // Dois aparelhos do mesmo usuário; o segundo com outro iat.
@@ -94,5 +99,15 @@ describe('protected routes', () => {
         }
         await expect(statusOf(method, path, currentToken)).resolves.not.toBe(401);
         await expect(statusOf(method, path, otherUserToken)).resolves.not.toBe(401);
+    });
+
+    it.each(protectedRoutes)('%s %s should answer 403 only to a client in a route of providers', async (method, path) => {
+        const onlyProviders = providerRoutes.includes(`${method} ${path}`);
+
+        expect((await statusOf(method, path, currentToken)) === 403).toBe(onlyProviders);
+        // A promoção vale para o token já emitido.
+        users.setProvider(userId, true);
+        await expect(statusOf(method, path, currentToken)).resolves.not.toBe(403);
+        users.setProvider(userId, false);
     });
 });

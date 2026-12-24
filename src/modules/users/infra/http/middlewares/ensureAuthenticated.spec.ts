@@ -1,7 +1,7 @@
 import 'reflect-metadata';
 import { randomUUID } from 'crypto';
 import { Request, Response } from 'express';
-import { sign, SignOptions } from 'jsonwebtoken';
+import { decode, sign, SignOptions } from 'jsonwebtoken';
 import { container } from 'tsyringe';
 
 import authConfig from '@config/auth';
@@ -44,12 +44,25 @@ describe('ensureAuthenticated', () => {
         container.reset();
     });
 
-    it('should continue only with the user id in the request', async () => {
+    it('should continue only with the user id and whether it is a provider in the request', async () => {
         await expect(authenticate(`Bearer ${createSessionToken(user.id, 'current-hash')}`))
-            .resolves.toEqual({ id: user.id });
+            .resolves.toEqual({ id: user.id, isProvider: false });
 
         expect(next).toHaveBeenCalledTimes(1);
         expect(next).toHaveBeenCalledWith();
+    });
+
+    it('should read whether it is a provider from the database on each request, with a single query', async () => {
+        const token = createSessionToken(user.id, 'current-hash');
+        const findById = jest.spyOn(fakeUserRepository, 'findById');
+
+        for (const isProvider of [true, false]) {
+            fakeUserRepository.setProvider(user.id, isProvider);
+            await expect(authenticate(`Bearer ${token}`)).resolves.toEqual({ id: user.id, isProvider });
+        }
+
+        expect(findById).toHaveBeenCalledTimes(2);
+        expect(JSON.stringify(decode(token))).not.toMatch(/provider/i);
     });
 
     it('should refuse a request without the header', async () => {

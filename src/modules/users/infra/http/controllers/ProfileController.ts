@@ -14,7 +14,7 @@ export default class ProfileController {
 
         const user = await showProfile.execute({ userId });
 
-        return response.json(user);
+        return response.json(instanceToInstance(user));
     }
 
     public async update(request: Request, response: Response): Promise<Response> {

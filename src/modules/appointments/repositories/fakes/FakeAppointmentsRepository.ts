@@ -1,7 +1,9 @@
 import IAppointmentRepository from '@modules/appointments/repositories/IAppointmentsRepository';
 import Appointment from '../../infra/typeorm/entities/Appointment';
 import AppointmentAlreadyBookedError from '@modules/appointments/errors/AppointmentAlreadyBookedError';
+import ProviderNotFoundError from '@modules/appointments/errors/ProviderNotFoundError';
 import UserAlreadyBookedError from '@modules/appointments/errors/UserAlreadyBookedError';
+import FakeUsersRepository from '@modules/users/repositories/fakes/FakeUsersRepository';
 import ICreateAppointmentDTO from '@modules/appointments/dtos/ICreateAppointmentDTO';
 import IFindAllInMonthFromProviderDTO from '../../dtos/IFindAllInMonthFromProviderDTO';
 import IFindAllInDayFromProviderDTO from '../../dtos/IFindAllInDayFromProviderDTO';
@@ -25,6 +27,9 @@ class AppointmentsRepository implements IAppointmentRepository {
     private appointments: Appointment[] = [];
 
     private closedDays: Array<{ providerId: string; day: string }> = [];
+
+    // Sem os usuários, create não confere se o prestador é barbeiro.
+    constructor(private users?: FakeUsersRepository) { }
 
     // Como o banco, devolve uma cópia: o que outra requisição grava depois não aparece nela.
     public async findById(id: string): Promise<Appointment | undefined> {
@@ -83,6 +88,10 @@ class AppointmentsRepository implements IAppointmentRepository {
     }
 
     public async create({ providerId, userId, date }: ICreateAppointmentDTO): Promise<Appointment> {
+        if (this.users && !(await this.users.findById(providerId))?.isProvider) {
+            throw new ProviderNotFoundError();
+        }
+
         const alreadyBooked = this.appointments.some(
             appointment => isEqual(appointment.date, date) &&
             appointment.providerId === providerId &&
@@ -118,6 +127,20 @@ class AppointmentsRepository implements IAppointmentRepository {
         this.appointments.push(appointment);
 
         return appointment;
+    }
+
+    public async removeProvider(providerId: string, now: Date): Promise<number> {
+        const active = this.appointments.filter(
+            appointment => appointment.providerId === providerId &&
+            isAfter(appointment.date, now) &&
+            !appointment.canceledAt,
+        ).length;
+
+        if (active === 0) {
+            this.users?.setProvider(providerId, false);
+        }
+
+        return active;
     }
 
     public async cancel(id: string, userId: string, canceledAt: Date): Promise<boolean> {

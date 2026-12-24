@@ -32,6 +32,8 @@ export default async function ensureAuthenticated(
 
     request.user = {
         id: user.id,
+        // Do banco, e não do token: promover ou remover vale já na próxima requisição.
+        isProvider: user.isProvider,
     };
 
     next();
