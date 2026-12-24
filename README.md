@@ -94,7 +94,7 @@
 A cada pull request (e a cada push no `master`), o GitHub Actions roda, em dois jobs:
 
 - **Verificar:** checagem de tipos, lint, testes e build.
-- **Integração:** migrations num banco vazio, o teste do limite de tentativas com Redis real e a API compilada respondendo a cadastro, login e listagem de prestadores.
+- **Integração:** migrations num banco vazio, os testes do limite de tentativas e do cache com Redis real e a API compilada respondendo a cadastro, login e listagem de prestadores.
 
 O resultado vermelho avisa que algo falhou, mas não bloqueia o merge.
 
@@ -172,7 +172,20 @@ O nome precisa existir também no Postgres: prefira `Região/Cidade`, porque a i
 
 1. Publique o web e o app antes da API, como na mudança de [Sessões](#sessões). Sem `date` e `time` na resposta, eles calculam a hora no fuso do aparelho, como antes.
 2. Registros antigos não são convertidos: um link de redefinição de senha pedido antes da publicação pode valer até cerca de 5h em vez de 2h.
-3. Se voltar a API para uma versão anterior, ou trocar `APP_TIMEZONE`, apague as chaves `provider-appointments:*` do Redis: a agenda em cache não expira e a antiga não teria os agendamentos novos.
+3. Trocar `APP_TIMEZONE` não exige mexer no Redis: ao reiniciar, a API apaga as agendas em cache. Se voltar a API para uma versão anterior, veja [Redis fora do ar](#redis-fora-do-ar).
+
+## Redis fora do ar
+
+O Redis guarda só cópias (lista de prestadores e agenda do dia) e as contagens do [limite de tentativas](#limite-de-tentativas). Sem ele, a API continua funcionando e lê do banco.
+
+- As primeiras requisições da queda esperam até cerca de 1 s pelo cache; as seguintes, nada. O log registra um aviso quando o cache cai e outro quando volta.
+- Uma mudança feita durante a queda não consegue apagar a lista em cache. Por isso, a cada conexão com o Redis (inclusive a primeira depois de subir) e depois de qualquer falha, a API apaga `providers-list:*` e `provider-appointments:*` antes de voltar a usar o cache. As outras chaves não são tocadas.
+- Toda lista vale no máximo 1 hora. Depois de uma mudança, a lista afetada só volta a ser gravada após 10 segundos, para não guardar uma leitura anterior à mudança.
+- Com várias instâncias da API, se só uma perder o Redis, as outras podem mostrar a lista anterior às mudanças feitas nela até ela reconectar, ou por no máximo 1 hora.
+- O limitador global (`RATE_LIMIT_ENABLED=true`) é a exceção: sem o Redis, ele responde 500.
+- Os testes do cache com Redis real só rodam com um Redis de testes: `TEST_REDIS_URL=redis://127.0.0.1:6399 yarn test redisCacheContract redisCacheOutage`.
+
+**Ao publicar esta versão, ou ao voltar para uma anterior**, pare a API antiga antes de subir a nova. As versões anteriores gravam as listas sem validade e não respeitam a espera de 10 segundos. Se as duas rodarem juntas, apague `provider-appointments:*` e `providers-list:*` do Redis depois de parar a que sai; ao publicar, reiniciar a API nova tem o mesmo efeito.
 
 ## Limite de tentativas
 

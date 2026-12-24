@@ -1,6 +1,8 @@
 import FakeUsersRepository from '@modules/users/repositories/fakes/FakeUsersRepository';
 import ListProviderService from './ListProviderService';
 import FakeCacheProvider from '@shared/container/providers/CacheProvider/fakes/FakeRedisCacheProvider';
+import FakeRedisClient from '@shared/container/providers/CacheProvider/fakes/FakeRedisClient';
+import RedisCacheProvider from '@shared/container/providers/CacheProvider/implementations/RedisCacheProvider';
 
 let fakeUsersRepository: FakeUsersRepository;
 let listProvider: ListProviderService;
@@ -88,5 +90,23 @@ describe('ListProvider', () => {
         expect(await listProvider.execute({ userId: 'logged-user' })).toEqual([
             { id: provider.id, name: 'John Doe', avatar_url: null },
         ]);
+    });
+
+    it('should list from the database with Redis down', async () => {
+        const log = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+        const client = new FakeRedisClient();
+        const service = new ListProviderService(fakeUsersRepository, new RedisCacheProvider(client.asRedis()));
+        client.disconnect();
+
+        const provider = await fakeUsersRepository.create({
+            name: 'John Doe',
+            email: 'johndoe@exemple.com',
+            password: '123456',
+        });
+
+        expect(await service.execute({ userId: 'logged-user' })).toEqual([
+            { id: provider.id, name: 'John Doe', avatar_url: null },
+        ]);
+        log.mockRestore();
     });
 })

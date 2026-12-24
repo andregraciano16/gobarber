@@ -118,14 +118,14 @@ jobs:
         if: ${{ !cancelled() && steps.deps.outcome == 'success' }}
         run: yarn migration:run
 
-      # O teste se pula sozinho sem TEST_REDIS_URL, e o Jest não falha por isso.
-      - name: Testar o limite de tentativas com Redis real
+      # Os testes se pulam sozinhos sem TEST_REDIS_URL, e o Jest não falha por isso.
+      - name: Testar o limite de tentativas e o cache com Redis real
         if: ${{ !cancelled() && steps.deps.outcome == 'success' }}
         env:
           TEST_REDIS_URL: redis://127.0.0.1:6379
         run: |
-          yarn jest attemptScript --coverage=false --json --outputFile="$RUNNER_TEMP/redis.json"
-          node -e 'const r = require(process.argv[1]); if (!r.numPassedTests || r.numPendingTests) { console.error("O teste com Redis foi pulado"); process.exit(1); }' "$RUNNER_TEMP/redis.json"
+          yarn jest attemptScript redisCacheContract redisCacheOutage --coverage=false --json --outputFile="$RUNNER_TEMP/redis.json"
+          node -e 'const r = require(process.argv[1]); if (!r.numPassedTests || r.numPendingTests) { console.error("Algum teste com Redis foi pulado"); process.exit(1); }' "$RUNNER_TEMP/redis.json"
 
       - name: Build
         id: build

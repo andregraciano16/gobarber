@@ -2,7 +2,7 @@ import { injectable, inject } from 'tsyringe';
 
 import IProviderDTO from '../dtos/IProviderDTO';
 import IUserRepository from '@modules/users/repositories/IUserRepository';
-import ICacheProvider from '@shared/container/providers/CacheProvider/models/ICacheProvider';
+import ICacheProvider, { ListKey } from '@shared/container/providers/CacheProvider/models/ICacheProvider';
 
 interface IRequest {
     userId: string;
@@ -19,8 +19,8 @@ class ListProviderService {
     ) { }
 
     public async execute({ userId }: IRequest): Promise<IProviderDTO[]> {
-        // "public" separa das listas antigas do cache, que não expiram e contêm e-mails.
-        const cacheKey = `providers-list:public:${userId}`;
+        // "public" separa das listas de versões antigas, que não expiravam e contêm e-mails.
+        const cacheKey: ListKey = `providers-list:public:${userId}`;
 
         let providers = await this.cacheProvider.recover<IProviderDTO[]>(cacheKey);
 

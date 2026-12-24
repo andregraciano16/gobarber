@@ -104,35 +104,22 @@ class UpdateProfileService {
             throw new AppError(oldPasswordChecked ? 'Old password does not match' : 'User not found');
         }
 
+        // Nome e foto aparecem na lista de prestadores e na agenda, que ficam em cache.
+        // Sem troca de e-mail ou senha limpa sempre: se algo deixar uma lista antiga, basta salvar de novo.
+        if (nameChanged || !oldPasswordChecked) {
+            await this.cacheProvider.invalidatePrefix('providers-list');
+            await this.cacheProvider.invalidatePrefix('provider-appointments');
+        }
+
         // Links de redefinição já enviados (inclusive para o e-mail antigo) deixam de valer.
         if (oldPasswordChecked) {
             await this.userTokenRepository.deleteAllByUserId(user.id);
-        }
-
-        // Nome e foto aparecem na lista de prestadores e na agenda, que ficam em cache sem expirar.
-        // Sem troca de e-mail ou senha limpa sempre: se o cache falhar depois do save, basta salvar de novo.
-        if (nameChanged || !oldPasswordChecked) {
-            const listsCleared = this.clearCachedLists();
-
-            if (newPasswordHash) {
-                // As sessões já caíram: um cache fora do ar não pode atrasar nem esconder o token novo.
-                listsCleared.catch(err => {
-                    console.error('Failed to clear the cached lists after a password change', err);
-                });
-            } else {
-                await listsCleared;
-            }
         }
 
         return {
             user: updatedUser,
             token: newPasswordHash && createSessionToken(user.id, newPasswordHash),
         };
-    }
-
-    private async clearCachedLists(): Promise<void> {
-        await this.cacheProvider.invalidatePrefix('providers-list');
-        await this.cacheProvider.invalidatePrefix('provider-appointments');
     }
 
     private async checkOldPassword(user: User, oldPassword: string, ip: string | undefined): Promise<void> {
