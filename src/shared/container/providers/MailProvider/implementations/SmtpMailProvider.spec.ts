@@ -1,7 +1,7 @@
 import { AddressInfo, createServer } from 'net';
 import nodemailer, { Transporter } from 'nodemailer';
 
-import { ISmtpMailConfig } from '@config/mail';
+import { ISmtpMailConfig } from '@config/parsers/mail';
 import FakeMailTemplateProvider from '@shared/container/providers/MailTemplateProvider/fakes/FakeMailTemplateProvider';
 import SmtpMailProvider from './SmtpMailProvider';
 

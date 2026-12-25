@@ -57,10 +57,12 @@ describe('parseMailConfig', () => {
         expect(parseMailConfig({ MAIL_DRIVER: 'ethereal', [name]: pass })).toEqual({ driver: 'ethereal' });
     });
 
-    it('should require an explicit MAIL_DRIVER in production', () => {
+    it('should accept only smtp in production', () => {
         expect(errorOf({ NODE_ENV: 'production' })).toContain('MAIL_DRIVER');
-        expect(errorOf({ NODE_ENV: 'production', MAIL_DRIVER: '' })).toContain('MAIL_DRIVER');
-        expect(parseMailConfig({ NODE_ENV: 'production', MAIL_DRIVER: 'ethereal' })).toEqual({ driver: 'ethereal' });
+        for (const driver of ['', 'ethereal']) {
+            const message = errorOf({ ...smtp, NODE_ENV: 'production', MAIL_DRIVER: driver });
+            expect(message).toBe('MAIL_DRIVER must be "smtp" when NODE_ENV is production');
+        }
         expect(parseMailConfig({ ...smtp, NODE_ENV: 'production' })).toMatchObject({ driver: 'smtp' });
     });
 

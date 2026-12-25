@@ -10,13 +10,39 @@ import notificationsRouter from '@modules/notifications/infra/http/routes/notifi
 
 const routes = Router();
 
-routes.use('/appointments', appointmentsRouter);
-routes.use('/closed-days', closedDaysRouter);
-routes.use('/users', usersRouter);
-routes.use('/sessions', sessionsRouter);
-routes.use('/password', passwordRouter);
-routes.use('/profile', profileRouter);
-routes.use('/providers', providersRouter);
-routes.use('/notifications', notificationsRouter);
+const mounts = {
+    '/appointments': appointmentsRouter,
+    '/closed-days': closedDaysRouter,
+    '/users': usersRouter,
+    '/sessions': sessionsRouter,
+    '/password': passwordRouter,
+    '/profile': profileRouter,
+    '/providers': providersRouter,
+    '/notifications': notificationsRouter,
+};
+
+for (const [path, router] of Object.entries(mounts)) {
+    routes.use(path, router);
+}
+
+// Modelo da rota (ex.: /appointments/:id/cancel), para o log não precisar da URL recebida. Procura pelo caminho,
+// e não pelo req.route: a autenticação do router recusa antes de a rota ser escolhida.
+export function findRouteTemplate(method: string, url: string): string | undefined {
+    const [pathname] = url.split('?');
+    const verb = method === 'HEAD' ? 'get' : method.toLowerCase();
+
+    for (const [path, router] of Object.entries(mounts)) {
+        const rest = pathname.slice(path.length) || '/';
+        if (pathname.slice(0, path.length).toLowerCase() !== path || !rest.startsWith('/')) {
+            continue;
+        }
+        for (const layer of router.stack as unknown as { regexp: RegExp; route?: { path: string; methods: Record<string, boolean> } }[]) {
+            if (layer.route?.methods[verb] && layer.regexp.test(rest)) {
+                return layer.route.path === '/' ? path : `${path}${layer.route.path}`;
+            }
+        }
+    }
+    return undefined;
+}
 
 export default routes;

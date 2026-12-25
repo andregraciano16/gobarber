@@ -86,7 +86,7 @@ jobs:
           --health-retries 10
     # Valores descartáveis, válidos só dentro desta execução.
     env:
-      APP_SECRET: segredo-descartavel-do-ci
+      APP_SECRET: segredo-descartavel-do-ci-com-32-caracteres
       APP_WEB_URL: http://localhost:3000
       APP_API_URL: http://localhost:3333
       APP_TIMEZONE: America/Sao_Paulo
@@ -129,7 +129,7 @@ jobs:
         env:
           TEST_REDIS_URL: redis://127.0.0.1:6379
         run: |
-          yarn jest attemptScript redisCacheContract redisCacheOutage --coverage=false --json --outputFile="$RUNNER_TEMP/redis.json"
+          yarn jest attemptScript redisCacheContract redisCacheOutage http/app.spec --coverage=false --json --outputFile="$RUNNER_TEMP/redis.json"
           node -e 'const r = require(process.argv[1]); if (!r.numPassedTests || r.numPendingTests) { console.error("Algum teste com Redis foi pulado"); process.exit(1); }' "$RUNNER_TEMP/redis.json"
 
       - name: Build
@@ -140,3 +140,64 @@ jobs:
       - name: Subir a API e testar por HTTP
         if: ${{ !cancelled() && steps.migracoes.outcome == 'success' && steps.build.outcome == 'success' }}
         run: node .github/smoke-test.mjs
+  # A imagem só tem as dependências de produção: é nela que rodam as migrations, o smoke-test e o encerramento.
+  imagem:
+    name: Imagem
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_DB: gobarber_ci
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -h 127.0.0.1 -U postgres -d gobarber_ci"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    # Valores descartáveis. A porta 9 está fechada: nenhum e-mail sai.
+    env:
+      APP_SECRET: segredo-descartavel-do-ci-com-32-caracteres
+      APP_WEB_URL: http://localhost:3000
+      APP_API_URL: http://localhost:3333
+      APP_TIMEZONE: America/Sao_Paulo
+      MAIL_DRIVER: smtp
+      SMTP_HOST: 127.0.0.1
+      SMTP_PORT: 9
+      SMTP_USER: ci
+      SMTP_PASS: ci
+      MAIL_FROM_EMAIL: ci@example.com
+      DB_HOST: 127.0.0.1
+      DB_PORT: 5432
+      DB_USER: postgres
+      DB_PASS: postgres
+      DB_NAME: gobarber_ci
+      REDIS_HOST: 127.0.0.1
+      REDIS_PORT: 6379
+      TRUST_PROXY_HOPS: 0
+      # As corridas do smoke-test passam de 600 pedidos por minuto.
+      RATE_LIMIT_ENABLED: 'false'
+    steps:
+      - name: Baixar o código
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Montar a imagem
+        run: docker build -t gobarber-api .
+
+      - name: Testar a imagem
+        run: bash .github/image-test.sh

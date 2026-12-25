@@ -196,10 +196,11 @@ Ele perde a agenda e deixa de receber agendamentos, mas os que já existem conti
 
 ## Verificação automática (CI)
 
-A cada pull request (e a cada push no `master`), o GitHub Actions roda, em dois jobs:
+A cada pull request (e a cada push no `master`), o GitHub Actions roda, em três jobs paralelos:
 
 - **Verificar:** checagem de tipos, lint, testes e build.
-- **Integração:** migrations num banco vazio, os testes do limite de tentativas e do cache com Redis real e a API compilada respondendo a cadastro, login, promoção e remoção de barbeiros pelo comando (a remoção também simultânea a agendamentos), listagem, agendamento, cancelamento (pelo cliente e pelo prestador), liberação de horário, fechamento de dia (também simultâneo a agendamentos), notificações e exclusão da conta (também simultânea a agendamentos, a fechamento de dia e a outra exclusão).
+- **Integração:** migrations num banco vazio, os testes do limite de tentativas, do cache e da aplicação com Redis real e a API compilada respondendo a cadastro, login, promoção e remoção de barbeiros pelo comando (a remoção também simultânea a agendamentos), listagem, agendamento, cancelamento (pelo cliente e pelo prestador), liberação de horário, fechamento de dia (também simultâneo a agendamentos), notificações e exclusão da conta (também simultânea a agendamentos, a fechamento de dia e a outra exclusão).
+- **Imagem:** monta a imagem Docker e, nela, só com as dependências de produção: recusa de subir sem variáveis, migrations num banco vazio, o mesmo teste por HTTP com `NODE_ENV=production`, envio de foto com o volume vazio e encerramento com código 0 no `docker stop` ([`.github/image-test.sh`](.github/image-test.sh)).
 
 O resultado vermelho avisa que algo falhou, mas não bloqueia o merge.
 
@@ -210,6 +211,7 @@ O DataSource fica em `src/shared/infra/typeorm/data-source.ts`; os scripts abaix
 - `yarn migration:run` — executa as pendentes
 - `yarn migration:revert` — desfaz a última
 - `yarn migration:show` — lista o estado
+- `yarn migration:dist`, `migration:dist:show` e `migration:dist:revert` — o mesmo sobre o compilado, só com as dependências de produção ([Implantação](#implantação))
 - `yarn migration:create src/shared/infra/typeorm/migrations/NomeDaMigration` — cria uma migration vazia
 - `yarn migration:generate src/shared/infra/typeorm/migrations/NomeDaMigration` — gera a partir das entidades (revise o resultado: as entidades antigas divergem das migrations em FKs e nulabilidade)
 
@@ -377,18 +379,163 @@ A exclusão não alcança as cópias fora do banco. Defina um prazo para apagar:
 
 | Variável | Descrição | Padrão |
 | --- | --- | --- |
-| `APP_SECRET` | Segredo do JWT (obrigatória) | - |
+| `NODE_ENV` | `production` no servidor: a API passa a exigir o que está em [Produção](#produção). Fora dele, vazio, `development` ou `test`; qualquer outro valor impede a API de subir | vazio (desenvolvimento) |
+| `HOST` | IP em que a API atende. Vazio = todas as interfaces, o que o celular na mesma rede precisa em desenvolvimento. Num servidor sem Docker, `127.0.0.1` | vazio |
+| `PORT` | Porta da API (inteiro de 1 a 65535; valor inválido impede a API de subir) | `3333` |
+| `APP_SECRET` | Segredo do JWT (obrigatória). Trocar encerra todas as sessões | - |
 | `APP_WEB_URL` / `APP_API_URL` | URLs do front e da API (links de e-mail e avatar). A do front é obrigatória com `MAIL_DRIVER=smtp` | - |
 | `APP_TIMEZONE` | Fuso horário do negócio: nome IANA, com a grafia exata (valor inválido impede a API de subir). Veja [Fuso horário](#fuso-horário) | `America/Sao_Paulo` |
-| `MAIL_DRIVER` | `ethereal` (teste, nada é entregue) ou `smtp` (envio real). Obrigatória com `NODE_ENV=production` ou com `SMTP_HOST`, `SMTP_USER` ou `SMTP_PASS` preenchida. Veja [E-mail](#e-mail) | `ethereal` |
+| `MAIL_DRIVER` | `ethereal` (teste, nada é entregue) ou `smtp` (envio real). Obrigatória com `NODE_ENV=production` ou com `SMTP_HOST`, `SMTP_USER` ou `SMTP_PASS` preenchida; em produção, só `smtp`. Veja [E-mail](#e-mail) | `ethereal` |
 | `SMTP_HOST` / `SMTP_USER` / `SMTP_PASS` | Servidor e credenciais (obrigatórias com `smtp`; a API não sobe sem elas) | - |
 | `SMTP_PORT` | `465` usa TLS direto; qualquer outra exige STARTTLS | `587` |
 | `MAIL_FROM_EMAIL` / `MAIL_FROM_NAME` | Remetente (o e-mail é obrigatório com `smtp`) | - / `Equipe GoBarber` |
 | `DB_HOST` / `DB_PORT` | Postgres | `127.0.0.1` / `5432` |
 | `DB_USER` / `DB_PASS` / `DB_NAME` | Credenciais e banco (obrigatórias; a API não sobe sem elas) | - |
-| `REDIS_HOST` / `REDIS_PORT` / `REDIS_PASS` | Redis (cache e rate limit) | - / `6379` / vazio |
-| `RATE_LIMIT_ENABLED` | `true` ativa o limitador global (5 requisições a cada 5 s por IP) | `false` |
-| `TRUST_PROXY_HOPS` | Quantos proxies confiáveis ficam na frente da API (inteiro de 0 a 99; valor inválido impede a API de subir) | `0` |
+| `DB_SSL` | `true` criptografa a conexão com o Postgres e confere o certificado; vale também para as migrations e o comando dos barbeiros. Outro valor é erro | `false` |
+| `REDIS_HOST` / `REDIS_PORT` | Redis (cache e limites) | - / `6379` |
+| `REDIS_USER` / `REDIS_PASS` | Credenciais do Redis, se ele exigir | vazio |
+| `REDIS_TLS` | Como `DB_SSL`, para o Redis | `false` |
+| `RATE_LIMIT_ENABLED` | `true` liga e `false` desliga o [limite global](#limite-global) (600 pedidos por minuto por IP). Outro valor é erro | ligado em produção, desligado fora |
+| `CORS_ORIGINS` | Origens, além da de `APP_WEB_URL`, que o navegador pode usar em produção, separadas por vírgula. Veja [CORS](#cors) | vazio |
+| `TRUST_PROXY_HOPS` | Quantos proxies confiáveis ficam na frente da API (inteiro de 0 a 5; valor inválido impede a API de subir). Veja [Proxy e IP do cliente](#proxy-e-ip-do-cliente) | `0` |
+
+Ao subir, a API confere todas de uma vez: se houver problema, lista todos, sem mostrar os valores, e sai com código 1. As migrations e o comando dos barbeiros só exigem as `DB_*`.
+
+## Produção
+
+Defina `NODE_ENV=production`. Com ela, a API só sobe se:
+
+- `APP_SECRET` for um valor sorteado, com 32 caracteres ou mais (ao menos 10 diferentes). Gere com `node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"`. **Trocá-lo depois derruba todas as sessões:** todos precisam entrar de novo.
+- `APP_WEB_URL` e `APP_API_URL` estiverem preenchidas, em https (http só para `localhost` ou IP de rede local), sem usuário e senha, `?` ou `#`.
+- `MAIL_DRIVER` for `smtp`, com as variáveis de [E-mail](#e-mail).
+- `DB_HOST`, `DB_PORT`, `REDIS_HOST`, `REDIS_PORT` e `TRUST_PROXY_HOPS` estiverem preenchidas, mesmo com o valor padrão (`0` se não houver proxy; veja [Proxy e IP do cliente](#proxy-e-ip-do-cliente)).
+
+Ela sobe, mas avisa no log, se `DB_SSL` ou `REDIS_TLS` estiverem desligados com um host que não pareça da rede interna, se `RATE_LIMIT_ENABLED=false` ou se `APP_WEB_URL` usar http. Sem `NODE_ENV=production`, o aviso é outro: a API está em modo de desenvolvimento e não deve ficar exposta à internet.
+
+**TLS:** use `DB_SSL=true` e `REDIS_TLS=true` se o Postgres ou o Redis ficarem fora da rede privada do servidor. Não há opção para aceitar um certificado inválido. Se o serviço usa uma autoridade própria, baixe o certificado dela e indique o arquivo em `NODE_EXTRA_CA_CERTS`, no ambiente do processo (no `.env` não tem efeito).
+
+**Encerramento:** ao receber SIGTERM ou SIGINT, a API para de aceitar conexões, termina os pedidos e os e-mails em andamento, fecha o banco e o Redis e sai com código 0. Se passar de 8 segundos, desiste e sai com código 1; um segundo sinal encerra na hora. Dê ao processo 20 segundos antes de matá-lo: se o nome do Redis (`REDIS_HOST`) não estiver resolvendo, a saída ainda espera a busca de DNS em curso, de até 10 segundos. Rode o `node` direto (`node dist/shared/infra/http/server.js`), sem o yarn no meio. No Windows, só o Ctrl+C encerra assim.
+
+Um erro não tratado é registrado, encerra a API do mesmo jeito e sai com código 1: o servidor precisa reiniciá-la sozinho.
+
+A conexão com o banco tem 10 segundos para abrir. O pool tem 10 conexões, e um pedido que espere mais de 10 segundos por uma livre recebe erro 500.
+
+**Tempos:** o cliente tem 15 segundos para enviar os cabeçalhos e 2 minutos para o pedido inteiro (o app desiste do envio da foto em 60 segundos). Uma conexão ociosa fica aberta por 2 minutos: o tempo ocioso do proxy para a API precisa ser menor. O proxy também precisa aceitar corpos de um pouco mais de 2 MB, o limite da foto (o padrão do nginx é 1 MB).
+
+### Proxy e IP do cliente
+
+`TRUST_PROXY_HOPS` é o número exato de proxies entre a internet e a API. Dele sai o IP usado em **todos** os limites por IP: login, senha, cadastro, recuperação de senha e o global.
+
+- **Menor que o real** (ou `0` com um proxy na frente): todos os usuários aparecem com o mesmo IP, e um bloqueia os outros.
+- **Maior que o real:** o cliente inventa o próprio IP e escapa dos limites.
+
+Pelo mesmo motivo, a porta da API não pode ser alcançada por fora do proxy.
+
+O proxy precisa **acrescentar** o IP de quem conectou ao `X-Forwarded-For`. O nginx não faz isso sozinho: sem a linha abaixo, ele repassa o cabeçalho do cliente, e nenhum valor de `TRUST_PROXY_HOPS` dá certo.
+
+```nginx
+proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+```
+
+Com uma CDN na frente do seu proxy, configure-o para aceitar só os IPs que ela publica. Senão, quem o acessar direto inventa o próprio IP, e o teste abaixo, feito pelo domínio, não mostra isso.
+
+Comece com 1 por proxy (nginx ou Caddy no próprio servidor: 1; Cloudflare na frente dele: 2) e **teste depois de publicar**, e a cada mudança de proxy ou hospedagem. Este comando faz 11 pedidos de recuperação de senha, cada um com um IP inventado; o limite é de 10 por hora por IP. Os endereços não têm conta, então nenhum e-mail sai:
+
+```sh
+for i in $(seq 11); do
+  curl -s -o /dev/null -w '%{http_code}\n' -H "X-Forwarded-For: 203.0.113.$i" -H 'Content-Type: application/json' \
+    -d "{\"email\":\"teste$i@example.com\"}" https://api.example.com/password/forgot
+done
+```
+
+1. Dez `204` e um `429` (ou mais, se você repetir): o IP inventado foi ignorado. Só `204`: o valor está **alto**; diminua 1, reinicie e repita. Se nem com o número real de proxies aparecer o `429`, confira o cabeçalho no proxy.
+2. Com o `429`, repita **um** pedido de outra rede (o celular no 4G, por exemplo). `204`: está certo. `429`: o valor está **baixo**, e todos dividem o mesmo IP; aumente 1, reinicie e repita os dois passos.
+3. Com uma CDN como a Cloudflare, que chega por vários IPs, o passo 2 pode dar `204` mesmo com o valor baixo. Tire a dúvida aumentando 1: se o passo 1 passar a dar só `204`, o valor anterior era o certo, e é preciso voltar a ele.
+
+O teste bloqueia a recuperação de senha da sua rede por até 1 hora. A API também avisa no log, uma vez, quando o cabeçalho chega com o valor em `0` ou com menos endereços que o configurado; a falta do aviso não prova que o valor está certo.
+
+### CORS
+
+Em produção, o navegador só lê respostas a partir da origem de `APP_WEB_URL` e das listadas em `CORS_ORIGINS`. Cada item é a origem exata, como o navegador a envia (`https://admin.example.com`): sem caminho, sem barra no fim, sem `*` e em https (http só para host local); valor inválido impede a API de subir. Pedidos sem `Origin` (o app, monitores) passam. A outra origem recebe a resposta sem `Access-Control-Allow-Origin`, e o navegador a bloqueia; isso não substitui a autenticação. Fora de produção, qualquer origem é aceita. O preflight vale por 10 minutos no navegador e não conta no limite global.
+
+### Saúde
+
+`GET /health` responde 200 `{"status":"ok"}`, sem autenticação. Diz só que o processo atende: não consulta o banco nem o Redis. Fica fora do limite global e do log. Ao encerrar, a API para de aceitar conexões, e a verificação passa a falhar.
+
+### Cabeçalhos e logs
+
+Toda resposta leva `X-Content-Type-Options`, `Content-Security-Policy`, `Referrer-Policy` e `X-Request-Id` (criado pela API; o enviado pelo cliente é ignorado). Em produção, também `Strict-Transport-Security` por 180 dias, sem `includeSubDomains`.
+
+Em produção, cada pedido gera uma linha quando termina, fora `/health`, `/files` e o preflight do CORS:
+
+```
+request id=0b9b1c1e-5d0e-4c57-9f0a-3a1d2c4b5e6f method=PATCH route=/appointments/:id/cancel status=204 duration=12ms
+```
+
+`route` é o modelo da rota (`desconhecida` quando não há uma) e `status` é `abandonado` se o cliente desistiu antes da resposta. A linha não tem IP, URL, corpo nem usuário. O erro 500 é registrado com o mesmo `id=`.
+
+### Risco aceito
+
+Os alertas do Dependabot sobre `glob` e `minimatch`, que vêm pelo `typeorm`, foram aceitos: ele só os usa com os caminhos fixos do `data-source.ts`, nunca com entrada de usuário. Revise a cada atualização do `typeorm`.
+
+## Implantação
+
+Rode **uma instância só**, com disco local: as fotos ficam em disco, e duas instâncias, ou um disco que some a cada publicação, perderiam ou não achariam arquivos. O Postgres e o Redis ficam fora da imagem.
+
+- **Não leve o `docker-compose.yml` ao servidor:** ele é só de desenvolvimento, com a senha padrão no Postgres e nenhuma no Redis. No servidor, os dois precisam de senha própria e não podem atender à internet.
+- **Só o proxy pode alcançar a API.** Com Docker, publique em `127.0.0.1:3333:3333` (só `3333:3333` abre a porta para a internet, mesmo com o firewall `ufw` ligado) ou não publique porta nenhuma e ponha o proxy na mesma rede do Docker; não defina `HOST`. Sem Docker, use `HOST=127.0.0.1`.
+- **Confira de fora**, em outra rede, com o IP do servidor: `curl -m 5 http://IP-DO-SERVIDOR:3333/health` tem de falhar, e as portas 5432 e 6379 também não podem responder (`nc -vz -w 5 IP-DO-SERVIDOR 5432`).
+- **Antes de contratar**, confirme que a hospedagem libera a saída para a porta SMTP do serviço de e-mail: muitas bloqueiam 25, 465 e 587, às vezes só nos planos gratuitos.
+
+### Com Docker
+
+As variáveis de [Produção](#produção) ficam num arquivo do servidor, fora do repositório (aqui, `api.env`). O Docker o lê sem interpretar aspas: escreva os valores sem elas, inclusive `SMTP_PASS`. `DB_HOST` e `REDIS_HOST` são os endereços vistos de dentro do contêiner (`127.0.0.1` é o próprio contêiner); ponha-o na mesma rede deles com `--network`.
+
+```sh
+# 1. Montar a imagem (sem segredos dentro)
+docker build -t gobarber-api:2026-12-24 .
+# 2. Rodar as migrations, uma vez, com a API parada
+docker run --rm --env-file api.env gobarber-api:2026-12-24 yarn migration:dist
+# 3. Subir
+docker run -d --name gobarber-api --restart unless-stopped --stop-timeout 20 --env-file api.env \
+  --log-opt max-size=10m --log-opt max-file=5 \
+  -p 127.0.0.1:3333:3333 -v gobarber-uploads:/app/tmp gobarber-api:2026-12-24
+# 4. Promover um barbeiro (leia antes o "Comando dos barbeiros")
+docker exec gobarber-api node dist/shared/infra/cli/providers.js promote email@exemplo.com
+# 5. Parar
+docker stop gobarber-api
+```
+
+- **Volume:** monte `/app/tmp` **inteira**, nunca só `tmp/uploads`: o envio grava em `tmp` e renomeia para `uploads`, o que falha entre discos diferentes. Sem volume, as fotos se perdem com o contêiner. A API cria `uploads` se faltar e não sobe se não puder escrever; a imagem roda como o usuário `node` (uid 1000), que precisa ser dono de uma pasta do servidor montada ali.
+- **Logs:** sem os `--log-opt`, o Docker guarda tudo e pode encher o disco. Com eles, as linhas antigas somem: guarde fora do servidor as de `Account deleted`, usadas ao restaurar um backup.
+- **Proxy:** o exemplo publica a porta só no próprio servidor, para um proxy com HTTPS na frente. Ajuste `TRUST_PROXY_HOPS` e teste (veja [Proxy e IP do cliente](#proxy-e-ip-do-cliente)).
+- **Parar:** com o `--stop-timeout 20` acima, o `docker stop` espera 20 segundos antes de matar (o padrão é 10); não reduza. Em outra plataforma, configure pelo menos isso.
+- **Saúde:** a imagem tem `HEALTHCHECK` em `/health`. O Docker só marca o contêiner como `unhealthy`, sem reiniciá-lo.
+
+### Sem Docker
+
+Com Node 22. A compilação precisa das dependências de desenvolvimento; rodar, não:
+
+```sh
+# O --production=false vale mesmo com NODE_ENV=production no ambiente, que pularia as de desenvolvimento
+yarn install --frozen-lockfile --production=false && yarn build
+rm -rf node_modules && yarn install --frozen-lockfile --production
+# Com as variáveis no ambiente ou no .env da pasta do projeto
+yarn migration:dist
+NODE_ENV=production HOST=127.0.0.1 node dist/shared/infra/http/server.js
+```
+
+Precisa de `package.json`, `node_modules`, `dist` e `tmp`, que deve persistir entre publicações. O sistema (systemd, por exemplo) precisa reiniciar a API se ela cair e dar 20 segundos ao encerrar.
+
+### Ordem de atualização
+
+1. Faça um backup do banco e de `tmp` e guarde a imagem (ou a pasta) da versão atual.
+2. Monte a versão nova.
+3. Pare a API.
+4. Rode as migrations **com a versão nova**, uma vez: `yarn migration:dist`. A API nunca as roda ao subir. `yarn migration:dist:show` lista o estado.
+5. Suba a versão nova.
+
+Antes, leia em [Migrations](#migrations-typeorm-03) os cuidados das migrations que ainda não rodaram; ali, onde está `yarn migration:run`, use `migration:dist` (e `migration:dist:revert` no lugar de `migration:revert`). O `revert` roda com a versão **nova**, antes de voltar à anterior.
 
 ## E-mail
 
@@ -408,8 +555,9 @@ APP_WEB_URL=https://www.example.com
 ```
 
 - Confirme antes, no serviço escolhido, o domínio ou o endereço de `MAIL_FROM_EMAIL`; sem isso ele costuma recusar o envio ou a mensagem cai no spam.
-- Defina `NODE_ENV=production` no servidor: com ela, a API não sobe se `MAIL_DRIVER` for esquecida.
-- `APP_WEB_URL` precisa ser o endereço público do web, em https: é ele que vai no link do e-mail. Com `http` fora da rede local, a API sobe com um aviso.
+- Defina `NODE_ENV=production` no servidor: com ela, a API só sobe com `MAIL_DRIVER=smtp`.
+- `APP_WEB_URL` precisa ser o endereço público do web, em https: é ele que vai no link do e-mail. Com `http` fora da rede local, a API sobe com um aviso e, em produção, não sobe.
+- Muitas hospedagens bloqueiam as portas SMTP de saída (25, 465 e 587), e o log mostraria só um tempo esgotado: confirme com a sua, ou use outra porta que o serviço de e-mail ofereça.
 - A conexão é sempre criptografada e o certificado do servidor é validado; não há opção para desligar.
 - Ao subir, a API testa a conexão e o login em segundo plano e registra o resultado, o que não garante a entrega. Uma falha não a impede de funcionar.
 - Não há nova tentativa automática: se o envio falhar, a resposta continua 204, o log registra só os códigos do erro e o usuário precisa pedir outro link.
@@ -439,14 +587,15 @@ O Redis guarda só cópias (lista de prestadores e agenda do dia) e as contagens
 - Uma mudança feita durante a queda não consegue apagar a lista em cache. Por isso, a cada conexão com o Redis (inclusive a primeira depois de subir) e depois de qualquer falha, a API apaga `providers-list:*` e `provider-appointments:*` antes de voltar a usar o cache. As outras chaves não são tocadas.
 - Toda lista vale no máximo 1 hora. Depois de uma mudança, a lista afetada só volta a ser gravada após 10 segundos, para não guardar uma leitura anterior à mudança.
 - Com várias instâncias da API, se só uma perder o Redis, as outras podem mostrar a lista anterior às mudanças feitas nela até ela reconectar, ou por no máximo 1 hora.
-- O limitador global (`RATE_LIMIT_ENABLED=true`) é a exceção: sem o Redis, ele responde 500.
+- O [limite global](#limite-global) também passa a contar na memória: não há erro 500 por falta do Redis.
+- Se o nome do Redis deixar de resolver, a API faz uma busca de DNS por vez, para não atrasar a do Postgres. O cache volta alguns segundos depois do Redis (até cerca de 12).
 - Os testes do cache com Redis real só rodam com um Redis de testes: `TEST_REDIS_URL=redis://127.0.0.1:6399 yarn test redisCacheContract redisCacheOutage`.
 
 **Ao publicar esta versão, ou ao voltar para uma anterior**, pare a API antiga antes de subir a nova. As versões anteriores gravam as listas sem validade e não respeitam a espera de 10 segundos. Se as duas rodarem juntas, apague `provider-appointments:*` e `providers-list:*` do Redis depois de parar a que sai; ao publicar, reiniciar a API nova tem o mesmo efeito.
 
 ## Limite de tentativas
 
-Sempre ligado, independente de `RATE_LIMIT_ENABLED`. Os números ficam em `src/config/attemptLimits.ts`.
+Os limites da tabela estão sempre ligados, independentes de `RATE_LIMIT_ENABLED`. Os números ficam em `src/config/attemptLimits.ts`.
 
 | Onde | Conta por | Limite | Bloqueio | Zera ao acertar |
 | --- | --- | --- | --- | --- |
@@ -471,7 +620,11 @@ Sempre ligado, independente de `RATE_LIMIT_ENABLED`. Os números ficam em `src/c
 - Com o Redis fora do ar, a contagem continua na memória de cada processo, com os mesmos números, e um aviso é registrado no máximo uma vez por minuto.
 - O teste que compara o script do Redis com a contagem em memória só roda com um Redis de testes: `TEST_REDIS_URL=redis://127.0.0.1:6399 yarn test attemptScript`.
 
-**Ao publicar atrás de um proxy ou balanceador**, defina `TRUST_PROXY_HOPS` com o número exato de proxies. Com `0`, todos os usuários aparecem com o IP do proxy e um bloqueia os outros. Com um número maior que o real, o cliente consegue falsificar o próprio IP. Pelo mesmo motivo, não deixe a porta da API acessível por fora do proxy.
+### Limite global
+
+Com `RATE_LIMIT_ENABLED` vazio, vale só em produção: 600 pedidos em 1 minuto por IP (IPv6 por /64), até o fim da janela, com o mesmo 429 acima. Não mexe nas outras contagens. `/health`, `/files` e o preflight do CORS não contam. Sem o Redis, conta na memória de cada processo. Um `RATE_LIMIT_ENABLED=false` num `.env` antigo levado ao servidor o desliga.
+
+Todos os limites por IP dependem de `TRUST_PROXY_HOPS`: atrás de um proxy ou balanceador, veja [Proxy e IP do cliente](#proxy-e-ip-do-cliente).
 
 ## Sessões
 
@@ -490,7 +643,7 @@ As notificações agora ficam no Postgres. As notificações antigas que estavam
 
 `PATCH /users/avatar` aceita apenas JPEG, PNG ou WebP, com até 2 MB (400 para tipo inválido, 413 para arquivo grande).
 
-A foto em uso fica em `tmp/uploads`; o envio passa antes por `tmp`. A anterior é apagada na troca, e a última, na exclusão da conta. Podem sobrar arquivos com a imagem de alguém:
+A foto em uso fica em `tmp/uploads`; o envio passa antes por `tmp` (no [volume](#implantação), monte `tmp` inteira). A anterior é apagada na troca, e a última, na exclusão da conta. Podem sobrar arquivos com a imagem de alguém:
 
 - Se apagar a foto falhar, o pedido vale mesmo assim, e o log traz `Failed to delete the avatar file:` com o nome do arquivo: apague-o à mão.
 - Se a API cair logo depois de excluir uma conta, a foto fica, os avisos do cancelamento se perdem e a exclusão pode não aparecer no log (`SELECT id, deleted_at FROM users WHERE deleted_at IS NOT NULL;` mostra todas).

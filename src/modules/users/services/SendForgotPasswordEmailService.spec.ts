@@ -3,6 +3,7 @@ import FakeUserTokenRepository from '../repositories/fakes/FakeUserTokenReposito
 import FakeMailProvider from '@shared/container/providers/MailProvider/fakes/FakeMailProvider';
 
 import FakeAttemptLimiterProvider from '@shared/container/providers/AttemptLimiterProvider/fakes/FakeAttemptLimiterProvider';
+import { waitForBackgroundTasks } from '@shared/utils/backgroundTasks';
 import SendForgotPasswordEmailService from './SendForgotPasswordEmailService';
 
 const ip = '203.0.113.1';
@@ -117,7 +118,14 @@ describe('SendForgotPasswordEmail', () => {
             email: 'Johndoe@exemple.com',
             ip,
         })).resolves.toBeUndefined();
+
+        // Quem encerra a API espera o envio.
+        const delivered = jest.fn();
+        const waiting = waitForBackgroundTasks().then(delivered);
+        await new Promise(resolve => setImmediate(resolve));
+        expect(delivered).not.toHaveBeenCalled();
         resolveSend();
+        await waiting;
 
         jest.spyOn(fakeMailProvider, 'sendMail').mockRejectedValueOnce(new Error('smtp down'));
         await expect(sendForgotPasswordEmail.execute({

@@ -1,0 +1,14 @@
+**/.env*
+**/*.env
+.git
+.github
+**/node_modules
+dist
+build
+tmp
+temp
+coverage
+logs
+**/*.log
+.idea
+.vscode

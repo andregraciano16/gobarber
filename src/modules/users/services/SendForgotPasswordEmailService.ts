@@ -7,6 +7,7 @@ import IMailProvider from '@shared/container/providers/MailProvider/models/IMail
 import describeMailError from '@shared/container/providers/MailProvider/utils/describeMailError';
 import IAttemptLimiterProvider from '@shared/container/providers/AttemptLimiterProvider/models/IAttemptLimiterProvider';
 import TooManyAttemptsError from '@shared/error/TooManyAttemptsError';
+import { runInBackground } from '@shared/utils/backgroundTasks';
 import { forgotByEmail, forgotByIp } from '../utils/attempts';
 
 interface IRequest {
@@ -69,7 +70,7 @@ class SendForgotPasswordEmailService {
 
         // Não aguarda o envio: evita diferença de tempo entre e-mail existente
         // e inexistente (enumeração de usuários). Falhas são apenas logadas.
-        this.mailProvider
+        runInBackground(this.mailProvider
             .sendMail({
             // Sem o nome do cadastro, no destinatário e no texto: qualquer um pode criar uma conta com o
             // e-mail de outra pessoa e escrever no nome um golpe, que sairia no nosso e-mail.
@@ -86,7 +87,7 @@ class SendForgotPasswordEmailService {
         })
             .catch(err => {
                 console.error('Failed to send forgot password email:', describeMailError(err));
-            });
+            }));
     }
 }
 
