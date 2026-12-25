@@ -14,15 +14,10 @@ class DiskStorageProvider implements IStorageProvider {
     }
 
     public async deleteFile (file: string ): Promise<void> {
-        const filePath = path.resolve(uploadConfig.uploadFolder, file);
-
-        try {
-            await fs.promises.stat(filePath);
-        } catch {
-            return ;
-        }
-
-        await fs.promises.unlink(filePath);
+        // Sem conferir antes se existe: outro pedido poderia apagá-lo no meio.
+        await fs.promises.rm(path.resolve(uploadConfig.uploadFolder, file), {
+            force: true,
+        });
     }
 
     public async discardTempFile(file: string): Promise<void> {

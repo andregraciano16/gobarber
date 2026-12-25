@@ -72,9 +72,9 @@ describe('UpdateProfile', () => {
         ])('shold cancel all links of the user, and only theirs, when the %s changes', async (_, changes) => {
             const user = await createUser('johndoe@exemple.com');
             const other = await createUser('other@exemple.com');
-            const first = await fakeUserTokenRepository.generate(user.id);
-            const second = await fakeUserTokenRepository.generate(user.id);
-            const fromOther = await fakeUserTokenRepository.generate(other.id);
+            const first = (await fakeUserTokenRepository.generate(user.id))!;
+            const second = (await fakeUserTokenRepository.generate(user.id))!;
+            const fromOther = (await fakeUserTokenRepository.generate(other.id))!;
 
             await updateProfile.execute({
                 userId: user.id,
@@ -94,7 +94,7 @@ describe('UpdateProfile', () => {
             ['only the email case changes', { email: 'JohnDoe@Exemple.com' }],
         ])('shold keep the links when %s', async (_, changes) => {
             const user = await createUser('johndoe@exemple.com');
-            const { token } = await fakeUserTokenRepository.generate(user.id);
+            const { token } = (await fakeUserTokenRepository.generate(user.id))!;
 
             await updateProfile.execute({ userId: user.id, ip, name: 'John Trê', ...changes });
 
@@ -103,7 +103,7 @@ describe('UpdateProfile', () => {
 
         it('shold keep the links when the change is not saved', async () => {
             const user = await createUser('johndoe@exemple.com');
-            const { token } = await fakeUserTokenRepository.generate(user.id);
+            const { token } = (await fakeUserTokenRepository.generate(user.id))!;
             jest.spyOn(fakeUserRepository, 'update').mockRejectedValueOnce(new Error('database error'));
 
             await expect(updateProfile.execute({
@@ -135,7 +135,7 @@ describe('UpdateProfile', () => {
 
         it('shold keep the links when the change is refused', async () => {
             const user = await createUser('johndoe@exemple.com');
-            const { token } = await fakeUserTokenRepository.generate(user.id);
+            const { token } = (await fakeUserTokenRepository.generate(user.id))!;
 
             await expect(updateProfile.execute({
                 userId: user.id,
@@ -597,7 +597,27 @@ describe('UpdateProfile', () => {
             ip,
             name: 'Test',
             email: 'test@example.com',
-        })).rejects.toMatchObject({ message: 'User not found' });
+        })).rejects.toMatchObject({ message: 'Invalid JWT token', statusCode: 401 });
+    });
+
+    it('shold not blame the password when the account is deleted after the check', async () => {
+        const user = await fakeUserRepository.create({
+            name: 'Test',
+            email: 'test@exemple.com',
+            password: '123456',
+        });
+        jest.spyOn(fakeHashProvider, 'compareHash').mockImplementationOnce(async () => {
+            fakeUserRepository.deleteUser(user.id);
+            return true;
+        });
+
+        await expect(updateProfile.execute({
+            userId: user.id,
+            ip,
+            name: 'Test',
+            email: 'new@exemple.com',
+            oldPassword: '123456',
+        })).rejects.toMatchObject({ message: 'Invalid JWT token', statusCode: 401 });
     });
 
     describe('sessions', () => {
@@ -706,7 +726,7 @@ describe('UpdateProfile', () => {
             ['password', { password: 'loser1' }],
             ['email', { email: 'johntre@exemple.com' }],
         ])('shold refuse the %s change when the password checked is no longer the current one', async (_, changes) => {
-            const { token: link } = await fakeUserTokenRepository.generate(userId);
+            const { token: link } = (await fakeUserTokenRepository.generate(userId))!;
             afterReading(() => fakeUserRepository.update(userId, { password: 'winner' }));
 
             await expect(execute({ oldPassword: '123456', ...changes })).rejects.toMatchObject(refused);
@@ -733,7 +753,7 @@ describe('UpdateProfile', () => {
         it('shold not succeed when the user is deleted during the update', async () => {
             jest.spyOn(fakeUserRepository, 'update').mockResolvedValueOnce(undefined);
 
-            await expect(execute({ name: 'John Trê' })).rejects.toMatchObject({ message: 'User not found' });
+            await expect(execute({ name: 'John Trê' })).rejects.toMatchObject({ message: 'Invalid JWT token', statusCode: 401 });
         });
     });
 

@@ -1,4 +1,4 @@
-import { format, getYear, getMonth, getDate } from 'date-fns';
+import { getYear, getMonth, getDate } from 'date-fns';
 import { injectable, inject } from 'tsyringe';
 
 import AppError from '@shared/error/AppError';
@@ -7,7 +7,7 @@ import INotificationRepository from '@modules/notifications/repositories/INotifi
 import ICacheProvider from '@shared/container/providers/CacheProvider/models/ICacheProvider';
 import providerAppointmentsCacheKey from '../utils/providerAppointmentsCacheKey';
 import { CANCELLATION_DEADLINE_HOURS, isCancelable } from '../utils/cancellationDeadline';
-import notifyAppointment, { UNKNOWN_CLIENT } from '../utils/notifyAppointment';
+import notifyCanceledByClient from '../utils/notifyCanceledByClient';
 import notifyCanceledByProvider from '../utils/notifyCanceledByProvider';
 import IUserRepository from '@modules/users/repositories/IUserRepository';
 
@@ -64,7 +64,7 @@ class CancelAppointmentService {
             ? await this.appointmentsRepository.cancel(appointmentId, userId, new Date(now))
             : await this.appointmentsRepository.cancelByProvider(appointmentId, userId, new Date(now));
 
-        // Outra requisição, do cliente ou do prestador, cancelou depois da consulta e já avisa; ou o prestador foi excluído.
+        // Outra requisição, do cliente ou do prestador, cancelou depois da consulta e já avisa; ou o agendamento está sem prestador.
         if (!canceled || !providerId) {
             return;
         }
@@ -87,13 +87,7 @@ class CancelAppointmentService {
             return;
         }
 
-        await notifyAppointment({
-            ...repositories,
-            recipientId: providerId,
-            authorId: userId,
-            content: name => `Agendamento de ${format(date, "dd/MM/yyyy 'às' HH:mm")} cancelado por: ${name || UNKNOWN_CLIENT}`,
-            failureMessage: 'Failed to notify the provider about the canceled appointment:',
-        });
+        await notifyCanceledByClient({ ...repositories, clientId: userId, providerId, date });
     }
 }
 

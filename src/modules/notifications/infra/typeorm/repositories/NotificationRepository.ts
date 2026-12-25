@@ -1,5 +1,7 @@
+import { randomUUID } from 'crypto';
 import { In, Repository } from 'typeorm';
 import AppDataSource from '@shared/infra/typeorm/data-source';
+import { lockActiveUsers, lockInOrder } from '@shared/infra/typeorm/locks';
 
 import INotificationRepository from '@modules/notifications/repositories/INotificationRepository';
 import ICreateNotificationDTO from '@modules/notifications/dtos/ICreateNotificationDTO';
@@ -12,10 +14,43 @@ class NotificationRepository implements INotificationRepository {
         this.ormRepository = AppDataSource.getRepository(Notification);
     }
 
-    public async create({ content, recipient_id }: ICreateNotificationDTO): Promise<Notification> {
-        const notification = this.ormRepository.create({ content, recipient_id });
-        await this.ormRepository.save(notification);
-        return notification;
+    public async create({ content, recipient_id, author_id }: ICreateNotificationDTO): Promise<Notification | undefined> {
+        const userIds = author_id ? [recipient_id, author_id] : [recipient_id];
+
+        return this.ormRepository.manager.transaction('READ COMMITTED', async manager => {
+            // Uma exclusão simultânea ou espera este aviso e o apaga, ou termina antes e ele não é gravado.
+            const users = await lockActiveUsers(manager, userIds);
+            if (users.length < userIds.length) {
+                return undefined;
+            }
+            return manager.save(this.ormRepository.create({ content, recipient_id, author_id }));
+        });
+    }
+
+    public async createMany(data: ICreateNotificationDTO[]): Promise<void> {
+        if (data.length === 0) {
+            return;
+        }
+
+        const peopleOf = ({ recipient_id, author_id }: ICreateNotificationDTO) =>
+            author_id ? [recipient_id, author_id] : [recipient_id];
+
+        await this.ormRepository.manager.transaction('READ COMMITTED', async manager => {
+            // A mesma proteção de create, para todos.
+            const users = await lockActiveUsers(manager, [...new Set(data.flatMap(peopleOf))]);
+            const active = new Set(users.map(({ id }) => id));
+            const allowed = data.filter(notification => peopleOf(notification).every(id => active.has(id)));
+            // O created_at é o mesmo, e a lista desempata pelo id: em ordem crescente, mantêm a dos avisos.
+            const ids = allowed.map(() => randomUUID()).sort();
+            if (allowed.length > 0) {
+                await manager.insert(
+                    Notification,
+                    allowed.map(({ content, recipient_id, author_id }, index) => ({
+                        id: ids[index], content, recipient_id, author_id,
+                    })),
+                );
+            }
+        });
     }
 
     public async findUnreadFromRecipient(recipientId: string, limit: number): Promise<Notification[]> {
@@ -28,7 +63,11 @@ class NotificationRepository implements INotificationRepository {
 
     public async markAsRead(ids: string[], recipientId: string): Promise<void> {
         // Só os não lidos: repetir o pedido não muda o updated_at.
-        await this.ormRepository.update({ id: In(ids), recipient_id: recipientId, read: false }, { read: true });
+        const unread = { id: In(ids), recipient_id: recipientId, read: false };
+        await this.ormRepository.manager.transaction('READ COMMITTED', async manager => {
+            await lockInOrder(manager, Notification, unread);
+            await manager.update(Notification, unread, { read: true });
+        });
     }
 }
 

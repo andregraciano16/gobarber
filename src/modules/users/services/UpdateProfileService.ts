@@ -3,9 +3,11 @@ import { injectable, inject } from 'tsyringe';
 import User from '../infra/typeorm/entities/User';
 import AppError from '../../../shared/error/AppError';
 import EmailAlreadyInUseError from '../errors/EmailAlreadyInUseError';
+import InvalidSessionError from '../errors/InvalidSessionError';
 import IUpdateUserDTO from '../dtos/IUpdateUserDTO';
 import normalizeEmail from '../utils/normalizeEmail';
-import { emailChangeByIp, oldPasswordByUser, passwordByIp } from '../utils/attempts';
+import { emailChangeByIp } from '../utils/attempts';
+import checkCurrentPassword from '../utils/checkCurrentPassword';
 import { createSessionToken } from '../utils/sessionToken';
 import IUserRepository from '../repositories/IUserRepository';
 import IUserTokenRepository from '../repositories/IUserTokenRepository';
@@ -48,7 +50,7 @@ class UpdateProfileService {
         const user = await this.userRepository.findById(userId);
 
         if (!user) {
-            throw new AppError('User not found')
+            throw new InvalidSessionError();
         }
 
         const emailChanged = normalizeEmail(email) !== normalizeEmail(user.email);
@@ -62,7 +64,8 @@ class UpdateProfileService {
         }
 
         if ((emailChanged || password) && oldPassword) {
-            await this.checkOldPassword(user, oldPassword, ip);
+            const { attemptLimiter, hashProvider } = this;
+            await checkCurrentPassword({ attemptLimiter, hashProvider, user, password: oldPassword, ip });
         }
 
         if (emailChanged) {
@@ -101,7 +104,8 @@ class UpdateProfileService {
         );
 
         if (!updatedUser) {
-            throw new AppError(oldPasswordChecked ? 'Old password does not match' : 'User not found');
+            const passwordChanged = oldPasswordChecked && (await this.userRepository.findById(userId));
+            throw passwordChanged ? new AppError('Old password does not match') : new InvalidSessionError();
         }
 
         // Nome e foto aparecem na lista de prestadores e na agenda, que ficam em cache.
@@ -120,31 +124,6 @@ class UpdateProfileService {
             user: updatedUser,
             token: newPasswordHash && createSessionToken(user.id, newPasswordHash),
         };
-    }
-
-    private async checkOldPassword(user: User, oldPassword: string, ip: string | undefined): Promise<void> {
-        const byUser = oldPasswordByUser(user.id);
-        const byIp = passwordByIp(ip);
-
-        // Reserva antes do hash, para tentativas simultâneas não passarem do limite.
-        await this.attemptLimiter.reserve([byUser, byIp]);
-
-        let passwordMatched: boolean;
-
-        try {
-            passwordMatched = await this.hashProvider.compareHash(oldPassword, user.password);
-        } catch (err) {
-            await this.attemptLimiter.release([byUser, byIp]);
-            throw err;
-        }
-
-        if (!passwordMatched) {
-            await this.attemptLimiter.fail([byUser, byIp]);
-            throw new AppError('Old password does not match');
-        }
-
-        await this.attemptLimiter.clear([byUser]);
-        await this.attemptLimiter.release([byIp]);
     }
 }
 

@@ -43,7 +43,7 @@ describe('ResetPasswordService', () => {
             password: '123456',
         });
 
-        const { token } = await fakeUserTokenRepository.generate(user.id);
+        const { token } = (await fakeUserTokenRepository.generate(user.id))!;
         const generatedHash = jest.spyOn(fakeHashProvider, 'generateHash');
 
         await resetPassword.execute({
@@ -65,7 +65,7 @@ describe('ResetPasswordService', () => {
             password: '123456',
         });
 
-        const { token } = await fakeUserTokenRepository.generate(user.id);
+        const { token } = (await fakeUserTokenRepository.generate(user.id))!;
 
         await resetPassword.execute({ password: '654321', token });
 
@@ -81,8 +81,8 @@ describe('ResetPasswordService', () => {
             password: '123456',
         });
 
-        const first = await fakeUserTokenRepository.generate(user.id);
-        const second = await fakeUserTokenRepository.generate(user.id);
+        const first = (await fakeUserTokenRepository.generate(user.id))!;
+        const second = (await fakeUserTokenRepository.generate(user.id))!;
 
         await resetPassword.execute({ password: '654321', token: first.token });
 
@@ -99,7 +99,7 @@ describe('ResetPasswordService', () => {
     });
 
     it('should be able to reset password with non-existing user', async () => {
-        const { token } = await fakeUserTokenRepository.generate('non-existing-user');
+        const { token } = (await fakeUserTokenRepository.generate('non-existing-user'))!;
         await expect(
             resetPassword.execute({
                 token,
@@ -115,7 +115,7 @@ describe('ResetPasswordService', () => {
             password: '123456',
         });
 
-        const { token } = await fakeUserTokenRepository.generate(user.id);
+        const { token } = (await fakeUserTokenRepository.generate(user.id))!;
 
         jest.spyOn(Date, 'now').mockImplementationOnce(() => {
             const customDate = new Date();
@@ -140,7 +140,7 @@ describe('ResetPasswordService', () => {
             password: await hashProvider.generateHash('123456'),
         });
         const session = readSessionToken(createSessionToken(user.id, user.password));
-        const { token } = await fakeUserTokenRepository.generate(user.id);
+        const { token } = (await fakeUserTokenRepository.generate(user.id))!;
         resetPassword = new ResetPasswordService(
             fakeUserRepository,
             fakeUserTokenRepository,
@@ -179,8 +179,8 @@ describe('ResetPasswordService', () => {
             ['the same link', false],
             ['another link of the user', true],
         ])('should accept only one of two resets with %s', async (_, otherLink) => {
-            const first = await fakeUserTokenRepository.generate(userId);
-            const second = otherLink ? await fakeUserTokenRepository.generate(userId) : first;
+            const first = (await fakeUserTokenRepository.generate(userId))!;
+            const second = otherLink ? (await fakeUserTokenRepository.generate(userId))! : first;
             duringTheHash(() => resetPassword.execute({ password: 'winner', token: second.token }));
 
             await expect(resetPassword.execute({ password: 'loser', token: first.token }))
@@ -190,7 +190,7 @@ describe('ResetPasswordService', () => {
         });
 
         it('should refuse the reset when the password was changed after the link was checked', async () => {
-            const { token } = await fakeUserTokenRepository.generate(userId);
+            const { token } = (await fakeUserTokenRepository.generate(userId))!;
             duringTheHash(() => fakeUserRepository.update(userId, { password: 'from-profile' }));
 
             await expect(resetPassword.execute({ password: 'loser', token })).rejects.toMatchObject(refused);
@@ -199,7 +199,7 @@ describe('ResetPasswordService', () => {
         });
 
         it('should keep the name, email and avatar changed during the reset', async () => {
-            const { token } = await fakeUserTokenRepository.generate(userId);
+            const { token } = (await fakeUserTokenRepository.generate(userId))!;
             const changes = { name: 'John Trê', email: 'johntre@exemple.com', avatar: 'avatar.jpg' };
             duringTheHash(() => fakeUserRepository.update(userId, changes));
 
@@ -237,7 +237,7 @@ describe('ResetPasswordService', () => {
                     .rejects.toMatchObject(blocked);
             }
 
-            const { token } = await fakeUserTokenRepository.generate(user.id);
+            const { token } = (await fakeUserTokenRepository.generate(user.id))!;
             await resetPassword.execute({ password: '654321', token });
 
             for (const ip of ips) {
@@ -252,7 +252,7 @@ describe('ResetPasswordService', () => {
             const kept = passwordByIp('203.0.113.1');
             await blockAll([...released, kept]);
 
-            const { token } = await fakeUserTokenRepository.generate(user.id);
+            const { token } = (await fakeUserTokenRepository.generate(user.id))!;
             await resetPassword.execute({ password: '654321', token });
 
             await expect(fakeAttemptLimiter.reserve(released)).resolves.toBeUndefined();

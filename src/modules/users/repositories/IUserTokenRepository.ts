@@ -1,7 +1,8 @@
 import UserToken from '../infra/typeorm/entities/UserToken';
 
 export default interface IUserTokensRepository {
-    generate(userId: string): Promise<UserToken>;
+    // Devolve undefined, sem gravar, se o usuário excluiu a conta.
+    generate(userId: string): Promise<UserToken | undefined>;
     findByToken(token: string): Promise<UserToken | undefined>;
     delete(id: string): Promise<void>;
     deleteAllByUserId(userId: string): Promise<void>;

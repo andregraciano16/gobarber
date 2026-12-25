@@ -72,6 +72,20 @@ describe('SendForgotPasswordEmail', () => {
         expect(sendMail).not.toHaveBeenCalled();
     });
 
+    it('should not send email nor throw when the account is deleted after the search', async () => {
+        const sendMail = jest.spyOn(fakeMailProvider, 'sendMail');
+        jest.spyOn(fakeUserTokenRepository, 'generate').mockResolvedValueOnce(undefined);
+        const { email } = await fakeUserRepository.create({
+            name: 'John Doe',
+            email: 'johndoe@exemple.com',
+            password: '123456',
+        });
+
+        await expect(sendForgotPasswordEmail.execute({ email, ip })).resolves.toBeUndefined();
+
+        expect(sendMail).not.toHaveBeenCalled();
+    });
+
     it('should generate a forgot password token', async () => {
 
         const generateToken = jest.spyOn(fakeUserTokenRepository, 'generate');

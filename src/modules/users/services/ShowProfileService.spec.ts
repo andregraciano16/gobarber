@@ -1,4 +1,3 @@
-import AppError from '@shared/error/AppError';
 import FakeUserRepository from '../repositories/fakes/FakeUsersRepository';
 import ShowProfileService from './ShowProfileService';
 
@@ -33,7 +32,7 @@ describe('UpdateProfile', () => {
     it('shold be able show the profile from non-existing user', async () => {
         await expect(showProfile.execute({
             userId: 'non-existing-user',
-        })).rejects.toBeInstanceOf(AppError);
+        })).rejects.toMatchObject({ message: 'Invalid JWT token', statusCode: 401 });
     });
 
 });

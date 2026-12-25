@@ -8,6 +8,36 @@ const ZERO_WIDTH_SPACE = '\u200b';
 const BLANK_LETTERS = '\u3164\u115f\uffa0\u034f\ufe0f\u2800';
 
 describe('notifyAppointment', () => {
+    // O nome não pode ser gravado depois da exclusão, que já apagou os avisos da pessoa.
+    it.each([
+        ['without the name when the author', false, 'author', ['']],
+        ['nothing when the author, required,', true, 'author', []],
+        ['nothing when the recipient', false, 'recipient', []],
+    ])('should save %s deletes the account after the search for the name', async (_, requiresAuthor, who, saved) => {
+        const userRepository = new FakeUsersRepository();
+        const notificationRepository = new FakeNotificationRepository(userRepository);
+        const [author, recipient] = await Promise.all(
+            ['Ana', 'Bia'].map(name => userRepository.create({ name, email: `${name}@example.com`, password: 'hash' })),
+        );
+        jest.spyOn(userRepository, 'findById').mockImplementationOnce(async () => {
+            userRepository.deleteUser(who === 'author' ? author.id : recipient.id);
+            return author;
+        });
+
+        await notifyAppointment({
+            userRepository,
+            notificationRepository,
+            recipientId: recipient.id,
+            authorId: author.id,
+            content: authorName => authorName,
+            requiresAuthor,
+            failureMessage: 'failure',
+        });
+
+        const notifications = await notificationRepository.findUnreadFromRecipient(recipient.id, 50);
+        expect(notifications.map(({ content }) => content)).toEqual(saved);
+    });
+
     const nameInNotification = async (name: string) => {
         const userRepository = new FakeUsersRepository();
         const notificationRepository = new FakeNotificationRepository();

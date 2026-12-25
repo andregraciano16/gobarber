@@ -100,6 +100,39 @@ describe('UpdateUserAvatar', () => {
     });
 
 
+    it('should leave only the file in use when two uploads are simultaneous', async () => {
+        const { id } = await fakeUserRepository.create({
+            name: 'John Doe',
+            email: 'johndoe@exemple.com',
+            password: '123456',
+        });
+        const deleteFile = jest.spyOn(fakeStorageProvider, 'deleteFile');
+
+        await Promise.all(['a.jpg', 'b.jpg'].map(avatarFilename => updateUser.execute({ userId: id, avatarFilename })));
+
+        const { avatar } = (await fakeUserRepository.findById(id))!;
+        expect(deleteFile.mock.calls).toEqual([[avatar === 'a.jpg' ? 'b.jpg' : 'a.jpg']]);
+    });
+
+    it('should keep the new avatar and log the file when deleting the old one fails', async () => {
+        const { id } = await fakeUserRepository.create({
+            name: 'John Doe',
+            email: 'johndoe@exemple.com',
+            password: '123456',
+        });
+        await updateUser.execute({ userId: id, avatarFilename: 'old.jpg' });
+        const log = jest.spyOn(console, 'error').mockImplementationOnce(() => undefined);
+        jest.spyOn(fakeStorageProvider, 'deleteFile').mockRejectedValueOnce(
+            Object.assign(new Error('busy'), { code: 'EBUSY' }),
+        );
+
+        await expect(updateUser.execute({ userId: id, avatarFilename: 'new.jpg' })).resolves.toMatchObject({
+            avatar: 'new.jpg',
+        });
+
+        expect(log).toHaveBeenCalledWith('Failed to delete the avatar file:', 'old.jpg', 'EBUSY');
+    });
+
     it('should sanitize the image before saving the file', async () => {
 
         const calls: string[] = [];
@@ -174,7 +207,9 @@ describe('UpdateUserAvatar', () => {
             password: '123456',
         });
         const deleteFile = jest.spyOn(fakeStorageProvider, 'deleteFile');
-        jest.spyOn(fakeUserRepository, 'update').mockResolvedValueOnce(undefined);
+        jest.spyOn(fakeImageProvider, 'sanitize').mockImplementationOnce(async () => {
+            fakeUserRepository.deleteUser(user.id);
+        });
 
         await expect(
             updateUser.execute({ userId: user.id, avatarFilename: 'avatar.jpg' }),

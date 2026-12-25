@@ -6,7 +6,7 @@ function explain(err: unknown): string {
     const { name, message, code } = Object(err);
 
     if (code === '42703') {
-        return 'o banco não tem a coluna is_provider. Rode as migrations antes.';
+        return 'falta no banco uma coluna que esta versão usa. Rode as migrations antes.';
     }
 
     return name === 'QueryFailedError' ? `erro ${code} no banco.` : message || code;

@@ -1,7 +1,8 @@
-import { Not, QueryFailedError } from 'typeorm';
+import { Equal, getMetadataArgsStorage, IsNull, Not, QueryFailedError } from 'typeorm';
 
 import AppDataSource from '@shared/infra/typeorm/data-source';
 import EmailAlreadyInUseError from '@modules/users/errors/EmailAlreadyInUseError';
+import User from '../entities/User';
 import UsersRepository from './UserRepository';
 
 jest.mock('@shared/infra/typeorm/data-source', () => ({
@@ -9,7 +10,15 @@ jest.mock('@shared/infra/typeorm/data-source', () => ({
     default: { getRepository: jest.fn() },
 }));
 
+const manager: Record<string, jest.Mock> = {
+    findOne: jest.fn(),
+    findOneByOrFail: jest.fn(),
+    update: jest.fn(),
+    transaction: jest.fn((_, run) => run(manager)),
+};
+
 const ormRepository = {
+    manager,
     create: jest.fn(data => ({ ...data })),
     save: jest.fn(async user => user),
     find: jest.fn(),
@@ -71,21 +80,59 @@ describe('UsersRepository', () => {
         await expect(usersRepository.update('user', { email: 'JohnDoe@Exemple.com' })).resolves.toBe(stored);
 
         expect(ormRepository.update.mock.calls).toEqual([
-            [{ id: 'user' }, { avatar: 'avatar.jpg' }],
-            [{ id: 'user' }, { email: 'johndoe@exemple.com' }],
+            [{ id: 'user', deletedAt: IsNull() }, { avatar: 'avatar.jpg' }],
+            [{ id: 'user', deletedAt: IsNull() }, { email: 'johndoe@exemple.com' }],
         ]);
         expect(ormRepository.save).not.toHaveBeenCalled();
+    });
+
+    // Quem filtra as buscas e as relações é o TypeORM: sem o decorador, a conta excluída voltaria a aparecer.
+    it('should hide the deleted accounts from every search', () => {
+        const columns = getMetadataArgsStorage().columns.filter(({ target }) => target === User);
+
+        expect(columns.find(({ propertyName }) => propertyName === 'deletedAt')).toMatchObject({
+            mode: 'deleteDate',
+            options: { name: 'deleted_at' },
+        });
+    });
+
+    it('should read the previous avatar from the locked row before changing it', async () => {
+        const updated = { ...data, id: 'user', avatar: 'new.jpg' };
+        manager.findOne.mockResolvedValueOnce({ ...data, id: 'user', avatar: 'old.jpg' });
+        manager.findOneByOrFail.mockResolvedValueOnce(updated);
+
+        await expect(usersRepository.updateAvatar('user', 'new.jpg')).resolves.toEqual({
+            user: updated,
+            previousAvatar: 'old.jpg',
+        });
+
+        expect(manager.transaction).toHaveBeenCalledWith('READ COMMITTED', expect.any(Function));
+        expect(manager.findOne).toHaveBeenCalledWith(User, { where: { id: 'user' }, lock: { mode: 'for_no_key_update' } });
+        expect(manager.update.mock.calls).toEqual([[User, { id: 'user' }, { avatar: 'new.jpg' }]]);
+    });
+
+    it('should not save the avatar of a missing user', async () => {
+        manager.findOne.mockResolvedValueOnce(null);
+
+        await expect(usersRepository.updateAvatar('user', 'new.jpg')).resolves.toBeUndefined();
+
+        expect(manager.update).not.toHaveBeenCalled();
     });
 
     it('should promote and list only the providers', async () => {
         const providers = [{ ...data, id: 'provider' }];
         ormRepository.find.mockResolvedValue(providers);
 
-        await usersRepository.promoteToProvider('user');
+        await expect(usersRepository.promoteToProvider('user')).resolves.toBe(true);
+        ormRepository.update.mockResolvedValueOnce({ affected: 0 });
+        await expect(usersRepository.promoteToProvider('deleted')).resolves.toBe(false);
         await expect(usersRepository.findAllProviders()).resolves.toBe(providers);
         await expect(usersRepository.findAllProviders({ exceptUserId: 'user' })).resolves.toBe(providers);
 
-        expect(ormRepository.update.mock.calls).toEqual([[{ id: 'user' }, { isProvider: true }]]);
+        expect(ormRepository.update.mock.calls).toEqual([
+            [{ id: 'user', deletedAt: IsNull() }, { isProvider: true }],
+            [{ id: 'deleted', deletedAt: IsNull() }, { isProvider: true }],
+        ]);
         expect(ormRepository.find.mock.calls).toEqual([
             [{ where: { isProvider: true } }],
             [{ where: { isProvider: true, id: Not('user') } }],
@@ -98,7 +145,7 @@ describe('UsersRepository', () => {
         await expect(usersRepository.update('user', { password: 'new-hash' }, 'old-hash')).resolves.toBeUndefined();
 
         expect(ormRepository.update).toHaveBeenCalledWith(
-            { id: 'user', password: 'old-hash' },
+            { id: 'user', deletedAt: IsNull(), password: Equal('old-hash') },
             { password: 'new-hash' },
         );
     });

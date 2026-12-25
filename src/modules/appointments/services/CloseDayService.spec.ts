@@ -65,9 +65,10 @@ describe('CloseDay', () => {
         expect(invalidate.mock.calls).toEqual([
             [providerAppointmentsCacheKey(provider.id, { year: 2020, month: 5, day: 10 })],
         ]);
+        const author_id = provider.id;
         expect(notify.mock.calls).toEqual([
-            [{ recipient_id: 'first', content: 'Seu horário de 10/05/2020 às 13:00 foi cancelado pelo cabeleireiro: Ana' }],
-            [{ recipient_id: 'second', content: 'Seu horário de 10/05/2020 às 15:00 foi cancelado pelo cabeleireiro: Ana' }],
+            [{ recipient_id: 'first', author_id, content: 'Seu horário de 10/05/2020 às 13:00 foi cancelado pelo cabeleireiro: Ana' }],
+            [{ recipient_id: 'second', author_id, content: 'Seu horário de 10/05/2020 às 15:00 foi cancelado pelo cabeleireiro: Ana' }],
         ]);
         const [saved, invalidated, notified] = [save, invalidate, notify].map(spy => spy.mock.invocationCallOrder[0]);
         expect(saved).toBeLessThan(invalidated);

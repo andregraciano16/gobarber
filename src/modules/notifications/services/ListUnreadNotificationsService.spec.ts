@@ -11,7 +11,7 @@ describe('ListUnreadNotifications', () => {
     });
 
     const notify = async (content: string, minute: number, recipient_id = 'user') => {
-        const notification = await notifications.create({ recipient_id, content });
+        const notification = (await notifications.create({ recipient_id, author_id: null, content }))!;
         notification.created_at = new Date(2020, 4, 10, 13, minute);
         return notification;
     };

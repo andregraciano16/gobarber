@@ -14,6 +14,8 @@ const id = randomUUID();
 const protectedRoutes = [
     ['GET', '/profile'],
     ['PUT', '/profile'],
+    ['GET', '/profile/deletion'],
+    ['POST', '/profile/deletion'],
     ['PATCH', '/users/avatar'],
     ['POST', '/appointments'],
     ['GET', '/appointments'],

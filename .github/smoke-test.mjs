@@ -1,4 +1,5 @@
-// Sobe a API compilada e testa cadastro, login, barbeiros, agendamento, cancelamento, dias fechados e notificações.
+// Sobe a API compilada e testa cadastro, login, barbeiros, agendamento, cancelamento, dias fechados, notificações e exclusão
+// da conta.
 // Não chame /password/forgot aqui: o driver de e-mail padrão (ethereal) sai para a internet.
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
@@ -98,6 +99,23 @@ async function closeWhileBooking(providerId, providerHeaders, password) {
     console.log(`Corrida: ${clients.reduce((total, { booked }) => total + booked, 0)} de ${ROUNDS * CLIENTS} agendados e cancelados`);
 }
 
+async function connect() {
+    const { DB_HOST: host, DB_PORT: port, DB_USER, DB_PASS, DB_NAME: database } = process.env;
+    const db = new pg.Client({ host, port: Number(port), user: DB_USER, password: DB_PASS, database });
+    await db.connect();
+    return db;
+}
+
+// Espera até a API ter essa quantidade de conexões paradas em locks.
+async function waiting(db, count) {
+    const limit = Date.now() + 8_000;
+    const query = 'SELECT count(DISTINCT pid)::int AS total FROM pg_locks WHERE NOT granted';
+    while ((await db.query(query)).rows[0].total < count) {
+        if (Date.now() > limit) throw new Error(`Menos de ${count} conexões esperando a linha`);
+        await sleep(10);
+    }
+}
+
 // Remove um barbeiro pelo comando enquanto clientes agendam com ele. O processo demora a subir, e a sobreposição dependeria
 // da sorte: esta conexão segura a linha do barbeiro até os dois lados esperarem por ela, e então os solta juntos.
 async function removeWhileBooking(password) {
@@ -110,18 +128,7 @@ async function removeWhileBooking(password) {
     const provider = await signup('remocao');
     const clients = await Promise.all(['remocao0', 'remocao1', 'remocao2'].map(signup));
 
-    const { DB_HOST: host, DB_PORT: port, DB_USER, DB_PASS, DB_NAME: database } = process.env;
-    const db = new pg.Client({ host, port: Number(port), user: DB_USER, password: DB_PASS, database });
-    await db.connect();
-
-    const waiting = async count => {
-        const limit = Date.now() + 8_000;
-        const query = 'SELECT count(DISTINCT pid)::int AS total FROM pg_locks WHERE NOT granted';
-        while ((await db.query(query)).rows[0].total < count) {
-            if (Date.now() > limit) throw new Error(`Menos de ${count} conexões esperando a linha do barbeiro`);
-            await sleep(10);
-        }
-    };
+    const db = await connect();
     // Um dia para cada cliente: no mesmo dia, um esperaria o outro, e não a linha.
     const book = () =>
         Promise.all(clients.map(async ({ headers }, index) => {
@@ -144,14 +151,14 @@ async function removeWhileBooking(password) {
             let bookings;
             if (round % 2 === 0) {
                 removal = runProviders('remove', provider.email);
-                await waiting(1);
+                await waiting(db, 1);
                 bookings = book();
             } else {
                 bookings = book();
-                await waiting(clients.length);
+                await waiting(db, clients.length);
                 removal = runProviders('remove', provider.email);
             }
-            await waiting(clients.length + 1);
+            await waiting(db, clients.length + 1);
             await db.query('COMMIT');
 
             const [{ code }, statuses] = await Promise.all([removal, bookings]);
@@ -176,6 +183,115 @@ async function removeWhileBooking(password) {
     }
     if (!outcomes.removido || !outcomes.mantido) {
         throw new Error(`A corrida deveria ter os dois desfechos: ${JSON.stringify(outcomes)}`);
+    }
+}
+
+// Exclui contas, sozinhas e ao mesmo tempo que outros pedidos, com a mesma espera da remoção acima.
+async function deleteAccounts(password) {
+    const db = await connect();
+    let total = 0;
+    // Direto no banco, com a senha de outra conta, por causa do limite de cadastros.
+    const create = async isProvider => {
+        total += 1;
+        const name = `Exclusao ${total} da Silva`;
+        const email = `exclusao${total}@example.com`;
+        const { rows: [{ id }] } = await db.query(
+            `INSERT INTO users (name, email, password, avatar, is_provider)
+             SELECT $1, $2, password, 'foto-do-teste.jpg', $3 FROM users WHERE email = 'ci@example.com' RETURNING id`,
+            [name, email, isProvider],
+        );
+        const { token } = await expectOk('/sessions', post({ email, password }));
+        return { id, name, email, headers: { Authorization: `Bearer ${token}` } };
+    };
+    // Das 9h em diante, daqui a 2 dias, em America/Sao_Paulo.
+    const at = index => {
+        const date = new Date();
+        date.setUTCDate(date.getUTCDate() + 2);
+        date.setUTCHours(12 + index, 0, 0, 0);
+        return date;
+    };
+    const status = async (path, options) => (await request(path, options)).status;
+    const remove = ({ headers }) => status('/profile/deletion', post({ password }, headers));
+    const book = (client, provider, index = 0) =>
+        status('/appointments', post({ providerId: provider.id, date: at(index) }, client.headers));
+
+    const checkDeleted = async ({ id, name, headers }) => {
+        const { rows: [left] } = await db.query(
+            `SELECT num_nonnulls(name, email, password, avatar) AS data, deleted_at IS NOT NULL AS deleted,
+             (SELECT count(*)::int FROM appointments WHERE $1 IN (user_id, provider_id) AND canceled_at IS NULL) AS active,
+             (SELECT count(*)::int FROM notifications WHERE content LIKE '%' || $2 || '%' OR recipient_id = $1) AS notices
+             FROM users WHERE id = $1`,
+            [id, name],
+        );
+        if (!left?.deleted || left.data || left.active || left.notices) {
+            throw new Error(`Sobrou algo da conta excluída: ${JSON.stringify(left)}`);
+        }
+        await expectOk('/profile', { headers }, 401);
+    };
+
+    // [quem é excluído, o que se segura, o outro pedido, os códigos de cada ordem (exclusão e outro pedido)]
+    const lockUser = 'SELECT id FROM users WHERE id = $1 FOR UPDATE';
+    const lockAppointments = 'SELECT id FROM appointments WHERE user_id = $1 ORDER BY id FOR UPDATE';
+    const day = at(0).toISOString().slice(0, 10);
+    const closeDay = provider => status(`/closed-days/${day}`, { method: 'PUT', headers: provider.headers });
+    const removeProvider = (_, provider) => remove(provider);
+    const races = {
+        'cliente x agendar': ['client', lockUser, book, ['204,401', '204,200']],
+        'barbeiro x agendar': ['provider', lockUser, book, ['204,400', '204,200']],
+        'cliente x fechar dia': ['client', lockAppointments, (_, provider) => closeDay(provider), ['204,204', '204,204']],
+        'barbeiro x fechar dia': ['provider', lockUser, (_, provider) => closeDay(provider), ['204,401', '204,204']],
+        'cliente x barbeiro': ['client', lockAppointments, removeProvider, ['204,204', '204,204']],
+        'duas exclusões': ['client', lockUser, client => remove(client), ['204,401', '401,204']],
+    };
+
+    try {
+        const [client, provider] = [await create(false), await create(true)];
+        if ((await book(client, provider)) !== 200) throw new Error('O agendamento antes da exclusão falhou');
+        const preview = await expectOk('/profile/deletion', { headers: client.headers });
+        if (preview.as_client !== 1 || preview.as_provider !== 0) throw new Error(`Prévia: ${JSON.stringify(preview)}`);
+        await expectOk('/profile/deletion', post({ password: 'errada' }, client.headers), 400);
+        await expectOk('/profile/deletion', post({ password }, client.headers), 204);
+        await checkDeleted(client);
+        const [notice, ...others] = await expectOk('/notifications', { headers: provider.headers });
+        if (!notice?.content.endsWith('cancelado por: Um cliente') || others.length > 0) {
+            throw new Error('O barbeiro deveria ter só o aviso do cancelamento, sem o nome');
+        }
+        const date = at(0);
+        const query = `year=${date.getUTCFullYear()}&month=${date.getUTCMonth() + 1}&day=${date.getUTCDate()}`;
+        const [kept] = await expectOk(`/appointments/me?${query}`, { headers: provider.headers });
+        if (kept?.user !== null || !kept.canceled_at) throw new Error('A agenda deveria manter o cancelado, sem o cliente');
+        await expectOk('/sessions', post({ email: client.email, password }), 401);
+        const again = await expectOk('/users', post({ name: 'De novo', email: client.email, password }));
+        if (again.id === client.id || again.is_provider) throw new Error('O novo cadastro herdou algo do excluído');
+
+        for (const [name, [who, lock, other, expected]] of Object.entries(races)) {
+            for (const [order, statuses] of expected.entries()) {
+                const people = { client: await create(false), provider: await create(true) };
+                const { client: booker, provider: booked } = people;
+                const target = people[who];
+                if (other !== book && ((await book(booker, booked, 1)) !== 200 || (await book(booker, booked, 2)) !== 200)) {
+                    throw new Error('O agendamento antes da corrida falhou');
+                }
+                const steps = [() => remove(target), () => other(booker, booked)];
+
+                await db.query('BEGIN');
+                await db.query(lock, [target.id]);
+                const results = [];
+                results[order] = steps[order]();
+                await waiting(db, 1);
+                results[1 - order] = steps[1 - order]();
+                await waiting(db, 2);
+                await db.query('COMMIT');
+
+                const codes = (await Promise.all(results)).join();
+                console.log(`${name}, ${order ? 'exclusão depois' : 'exclusão antes'}: ${codes}`);
+                if (codes !== statuses) throw new Error(`Esperava ${statuses}`);
+                await checkDeleted(target);
+                if (other === removeProvider) await checkDeleted(booked);
+            }
+        }
+    } finally {
+        await db.end();
     }
 }
 
@@ -287,6 +403,7 @@ try {
     await expectOk('/appointments', { headers: providerHeaders });
 
     await removeWhileBooking(user.password);
+    await deleteAccounts(user.password);
 } catch (error) {
     console.error(error);
     console.error(`--- Log da API ---\n${log}`);

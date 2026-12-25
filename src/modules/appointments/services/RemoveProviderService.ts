@@ -41,6 +41,10 @@ class RemoveProviderService {
 
         const activeAppointments = await this.appointmentsRepository.removeProvider(user.id, new Date(Date.now()));
 
+        if (activeAppointments === undefined) {
+            throw new AppError('User not found', 404);
+        }
+
         return { user, changed: activeAppointments === 0, activeAppointments };
     }
 }
