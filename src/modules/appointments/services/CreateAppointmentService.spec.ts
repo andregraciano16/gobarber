@@ -82,6 +82,7 @@ describe('CreateAppointment', () => {
 
         expect(createNotification).toHaveBeenCalledWith({
             recipient_id: provider.id,
+            author_id: 'user',
             content: 'Novo agendamento para 10/05/2020 às 13:00: Um cliente',
         });
         const notification = await createNotification.mock.results[0].value;
@@ -499,6 +500,7 @@ describe('CreateAppointment', () => {
 
         expect(createNotification).toHaveBeenCalledWith({
             recipient_id: provider.id,
+            author_id: client.id,
             content: 'Novo agendamento para 10/05/2020 às 13:00: Maria Souza',
         });
     });
@@ -521,6 +523,7 @@ describe('CreateAppointment', () => {
 
         expect(createNotification).toHaveBeenCalledWith({
             recipient_id: provider.id,
+            author_id: 'user',
             content: 'Novo agendamento para 10/05/2020 às 13:00: Um cliente',
         });
         expect(log.mock.calls).toEqual([
@@ -585,6 +588,33 @@ describe('CreateAppointment', () => {
             createAppointment.execute({ date: new Date(2020, 4, 10, 13), userId: 'user', providerId: provider.id }),
         ).rejects.toMatchObject({ message: 'Provider not found', statusCode: 400 });
         expect(createNotification).not.toHaveBeenCalled();
+    });
+
+    it.each([
+        ['client', { message: 'Invalid JWT token', statusCode: 401 }],
+        ['provider', { message: 'Provider not found', statusCode: 400 }],
+    ])('should refuse when the %s deletes the account after the previous check, without notifying', async (who, refused) => {
+        jest.spyOn(Date, 'now').mockReturnValue(new Date(2020, 4, 10, 12).getTime());
+        const client = await fakeUsersRepository.create({ name: 'Maria', email: 'maria@example.com', password: '123456' });
+        const createNotification = jest.spyOn(fakeNotificationRepository, 'create');
+        jest.spyOn(fakeAppointmentRepository, 'findByDateFromUser').mockImplementationOnce(async () => {
+            await fakeAppointmentRepository.deleteUser(who === 'client' ? client.id : provider.id, '123456', new Date(Date.now()));
+            return undefined;
+        });
+
+        await expect(
+            createAppointment.execute({ date: new Date(2020, 4, 10, 13), userId: client.id, providerId: provider.id }),
+        ).rejects.toMatchObject(refused);
+        expect(createNotification).not.toHaveBeenCalled();
+    });
+
+    it('should not notify when the client deletes the account before the notification', async () => {
+        jest.spyOn(Date, 'now').mockReturnValue(new Date(2020, 4, 10, 12).getTime());
+        const createNotification = jest.spyOn(fakeNotificationRepository, 'create').mockResolvedValueOnce(undefined);
+
+        await createAppointment.execute({ date: new Date(2020, 4, 10, 13), userId: 'user', providerId: provider.id });
+
+        expect(createNotification).toHaveBeenCalledTimes(1);
     });
 
     it('should let a provider book with another one', async () => {

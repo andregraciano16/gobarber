@@ -27,21 +27,21 @@ class Appointment {
     @PrimaryGeneratedColumn('uuid')
     id: string;
 
-    // Nulo quando o prestador foi excluído.
+    // Nulo só se a linha do prestador foi apagada do banco. Quem exclui a conta continua aqui, mas sem a relação.
     @Column({ name: 'provider_id', type: 'uuid', nullable: true })
     providerId: string | null;
 
     @ManyToOne(() => User)
     @JoinColumn({ name: 'provider_id' })
-    provider: User;
+    provider: User | null;
 
-    // Nulo quando o cliente foi excluído.
+    // Como o do prestador.
     @Column({ name: 'user_id', type: 'uuid', nullable: true })
     userId: string | null;
 
     @ManyToOne(() => User)
     @JoinColumn({ name: 'user_id' })
-    user: User;
+    user: User | null;
 
     @Column('timestamp with time zone')
     date: Date;

@@ -113,6 +113,8 @@ class CreateAppointmentService {
             authorId: userId,
             // O nome fica no fim: no começo, permitiria forjar a frase do aviso.
             content: name => `Novo agendamento para ${format(appointmentDate, "dd/MM/yyyy 'às' HH:mm")}: ${name || UNKNOWN_CLIENT}`,
+            // A exclusão da conta cancela o agendamento e avisa: este chegaria depois, como se ele valesse.
+            requiresAuthor: true,
             failureMessage: 'Failed to notify the provider about the new appointment:',
         });
 

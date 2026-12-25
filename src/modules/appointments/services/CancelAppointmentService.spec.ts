@@ -48,7 +48,11 @@ describe('CancelAppointment', () => {
             [providerAppointmentsCacheKey('provider', { year: 2020, month: 5, day: 10 })],
         ]);
         expect(notify.mock.calls).toEqual([
-            [{ recipient_id: 'provider', content: 'Agendamento de 10/05/2020 às 13:00 cancelado por: Um cliente' }],
+            [{
+                recipient_id: 'provider',
+                author_id: 'client',
+                content: 'Agendamento de 10/05/2020 às 13:00 cancelado por: Um cliente',
+            }],
         ]);
         const [saved, invalidated, notified] = [save, invalidate, notify].map(spy => spy.mock.invocationCallOrder[0]);
         expect(saved).toBeLessThan(invalidated);
@@ -163,7 +167,23 @@ describe('CancelAppointment', () => {
 
         expect(notify).toHaveBeenCalledWith({
             recipient_id: 'provider',
+            author_id: client.id,
             content: 'Agendamento de 10/05/2020 às 13:00 cancelado por: Maria Souza',
+        });
+    });
+
+    it('should notify without the name when the client deletes the account before the notification', async () => {
+        const client = await users.create({ name: 'Maria Souza', email: 'maria@example.com', password: 'hash' });
+        const { id } = await appointments.create({ providerId: 'provider', userId: client.id, date });
+        notify.mockResolvedValueOnce(undefined);
+
+        await cancel(id, client.id);
+
+        expect(notify).toHaveBeenCalledTimes(2);
+        expect(notify).toHaveBeenLastCalledWith({
+            recipient_id: 'provider',
+            author_id: null,
+            content: 'Agendamento de 10/05/2020 às 13:00 cancelado por: Um cliente',
         });
     });
 
@@ -178,6 +198,7 @@ describe('CancelAppointment', () => {
 
         expect(notify).toHaveBeenCalledWith({
             recipient_id: 'provider',
+            author_id: 'client',
             content: 'Agendamento de 10/05/2020 às 13:00 cancelado por: Um cliente',
         });
         expect(log.mock.calls).toEqual([
@@ -224,7 +245,11 @@ describe('CancelAppointment', () => {
                 [providerAppointmentsCacheKey('provider', { year: 2020, month: 5, day: 10 })],
             ]);
             expect(notify.mock.calls).toEqual([
-                [{ recipient_id: 'client', content: 'Seu horário de 10/05/2020 às 13:00 foi cancelado pelo cabeleireiro' }],
+                [{
+                    recipient_id: 'client',
+                    author_id: 'provider',
+                    content: 'Seu horário de 10/05/2020 às 13:00 foi cancelado pelo cabeleireiro',
+                }],
             ]);
         });
 
@@ -235,7 +260,11 @@ describe('CancelAppointment', () => {
             await cancel(id, provider.id);
 
             expect(notify.mock.calls).toEqual([
-                [{ recipient_id: 'client', content: 'Seu horário de 10/05/2020 às 13:00 foi cancelado pelo cabeleireiro: Ana' }],
+                [{
+                    recipient_id: 'client',
+                    author_id: provider.id,
+                    content: 'Seu horário de 10/05/2020 às 13:00 foi cancelado pelo cabeleireiro: Ana',
+                }],
             ]);
         });
 

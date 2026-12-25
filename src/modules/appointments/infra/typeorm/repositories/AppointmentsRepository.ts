@@ -1,16 +1,22 @@
 import { format } from 'date-fns';
-import { EntityManager, Repository, Raw, IsNull, MoreThan, MoreThanOrEqual, QueryFailedError } from 'typeorm';
+import { And, EntityManager, Equal, Repository, Raw, IsNull, MoreThan, MoreThanOrEqual, QueryFailedError } from 'typeorm';
 import AppDataSource from '@shared/infra/typeorm/data-source';
+import { lockActiveUsers, lockInOrder } from '@shared/infra/typeorm/locks';
 import IAppointmentRepository from '@modules/appointments/repositories/IAppointmentsRepository';
 import AppointmentAlreadyBookedError from '@modules/appointments/errors/AppointmentAlreadyBookedError';
 import ProviderNotFoundError from '@modules/appointments/errors/ProviderNotFoundError';
 import UserAlreadyBookedError from '@modules/appointments/errors/UserAlreadyBookedError';
+import InvalidSessionError from '@modules/users/errors/InvalidSessionError';
 import User from '@modules/users/infra/typeorm/entities/User';
+import UserToken from '@modules/users/infra/typeorm/entities/UserToken';
+import Notification from '@modules/notifications/infra/typeorm/entities/Notification';
 import Appointment, { UNIQUE_PROVIDER_DATE, UNIQUE_USER_DATE } from '../entities/Appointment';
 import ClosedDay from '../entities/ClosedDay';
 import ICreateAppointmentDTO from '@modules/appointments/dtos/ICreateAppointmentDTO';
 import IFindAllInMonthFromProviderDTO from '../../../dtos/IFindAllInMonthFromProviderDTO';
 import IFindAllInDayFromProviderDTO from '../../../dtos/IFindAllInDayFromProviderDTO';
+import IDeletedUserDTO from '../../../dtos/IDeletedUserDTO';
+import INextAppointmentsDTO from '../../../dtos/INextAppointmentsDTO';
 import { formatDay } from '../../../utils/day';
 
 const PG_UNIQUE_VIOLATION = '23505';
@@ -18,6 +24,10 @@ const PG_UNIQUE_VIOLATION = '23505';
 // Ocupam o horário do prestador, como no índice único: os ativos e os cancelados por ele, até serem liberados.
 // O find une os filtros com OR.
 const OCCUPYING = [{ canceledAt: IsNull() }, { canceledByProvider: true, slotReleased: false }];
+
+const activeAfter = (date: Date) => ({ date: MoreThan(date), canceledAt: IsNull() });
+
+const byDate = (a: Pick<Appointment, 'date'>, b: Pick<Appointment, 'date'>) => a.date.getTime() - b.date.getTime();
 
 function isUniqueViolation(err: unknown, constraintName: string): boolean {
     if (!(err instanceof QueryFailedError)) {
@@ -120,13 +130,13 @@ class AppointmentsRepository implements IAppointmentRepository {
         try {
             await this.transaction(async manager => {
                 await lockDay(manager, providerId, day);
-                // FOR SHARE: até o fim da transação ele não deixa de ser barbeiro (veja removeProvider).
-                const provider = await manager.findOne(User, {
-                    select: { id: true },
-                    where: { id: providerId, isProvider: true },
-                    lock: { mode: 'pessimistic_read' },
-                });
-                if (!provider) {
+                // Até o fim da transação nenhum dos dois exclui a conta (veja deleteUser) nem o prestador deixa de ser
+                // barbeiro (veja removeProvider).
+                const users = await lockActiveUsers(manager, [providerId, userId]);
+                if (!users.some(({ id }) => id === userId)) {
+                    throw new InvalidSessionError();
+                }
+                if (!users.some(({ id, isProvider }) => id === providerId && isProvider)) {
                     throw new ProviderNotFoundError();
                 }
                 // Num comando depois do lock: o mesmo comando não veria o fechamento que terminou durante a espera.
@@ -148,22 +158,76 @@ class AppointmentsRepository implements IAppointmentRepository {
         return appointment;
     }
 
-    public async removeProvider(providerId: string, now: Date): Promise<number> {
+    public async removeProvider(providerId: string, now: Date): Promise<number | undefined> {
         return this.transaction(async manager => {
             // Espera os agendamentos em andamento e segura os próximos, que bloqueiam a mesma linha em create. É o único
             // lock daqui: sem outro para esperar, não há deadlock.
-            await manager.findOne(User, {
+            const provider = await manager.findOne(User, {
                 select: { id: true },
                 where: { id: providerId },
                 lock: { mode: 'for_no_key_update' },
             });
+            if (!provider) {
+                return undefined;
+            }
             // Num comando depois do lock, para ver os que terminaram durante a espera.
-            const active = await manager.countBy(Appointment, { providerId, date: MoreThan(now), canceledAt: IsNull() });
+            const active = await manager.countBy(Appointment, { providerId, ...activeAfter(now) });
             if (active === 0) {
                 await manager.update(User, { id: providerId }, { isProvider: false });
             }
             return active;
         });
+    }
+
+    public async deleteUser(id: string, password: string, now: Date): Promise<IDeletedUserDTO | undefined> {
+        return this.transaction(async manager => {
+            // Espera os agendamentos, fechamentos, avisos e links em andamento, que travam a mesma linha (veja lockActiveUsers),
+            // e segura os próximos, que não a encontrarão mais. Sem o lock do dia: quem o segura pode esperar por esta linha.
+            const user = await manager.findOne(User, {
+                select: { id: true, avatar: true },
+                // Equal: um null solto seria ignorado, e a conta seria excluída sem conferir a senha.
+                where: { id, password: Equal(password) },
+                lock: { mode: 'pessimistic_write' },
+            });
+            if (!user) {
+                return undefined;
+            }
+
+            // Daqui em diante, em comandos depois do lock, para ver o que terminou durante a espera.
+            await manager.delete(UserToken, { userId: id });
+            await manager.delete(ClosedDay, { providerId: id });
+
+            await lockInOrder(manager, Notification, [{ author_id: id }, { recipient_id: id }]);
+            await manager.delete(Notification, { author_id: id });
+            await manager.delete(Notification, { recipient_id: id });
+
+            const asClient = { userId: id, ...activeAfter(now) };
+            const asProvider = { providerId: id, ...activeAfter(now) };
+            const canceled = await lockInOrder(manager, Appointment, [asClient, asProvider]);
+            await manager.update(Appointment, asClient, { canceledAt: now });
+            await manager.update(Appointment, asProvider, { canceledAt: now, canceledByProvider: true, slotReleased: true });
+
+            await manager.update(
+                User,
+                { id },
+                {
+                    name: () => 'NULL',
+                    email: () => 'NULL',
+                    password: () => 'NULL',
+                    avatar: () => 'NULL',
+                    isProvider: false,
+                    deletedAt: now,
+                },
+            );
+
+            return { avatar: user.avatar, canceled: canceled.sort(byDate) };
+        });
+    }
+
+    public async countActiveAfter(userId: string, date: Date): Promise<INextAppointmentsDTO> {
+        const asClient = await this.ormRepository.countBy({ userId, ...activeAfter(date) });
+        const asProvider = await this.ormRepository.countBy({ providerId: userId, ...activeAfter(date) });
+        return { asClient, asProvider };
     }
 
     public async cancel(id: string, userId: string, canceledAt: Date): Promise<boolean> {
@@ -187,23 +251,27 @@ class AppointmentsRepository implements IAppointmentRepository {
     }
 
     public async closeDay(providerId: string, day: string, now: Date): Promise<Pick<Appointment, 'userId' | 'date'>[]> {
-        const canceled = await this.transaction(async manager => {
+        return this.transaction(async manager => {
             await lockDay(manager, providerId, day);
+            const [provider] = await lockActiveUsers(manager, [providerId]);
+            if (!provider) {
+                throw new InvalidSessionError();
+            }
             await manager.createQueryBuilder().insert().into(ClosedDay).values({ providerId, day }).orIgnore().execute();
-            const { raw } = await manager
-                .createQueryBuilder()
-                .update(Appointment)
-                .set({ canceledAt: now, canceledByProvider: true, slotReleased: true })
-                .where({ providerId, date: MoreThan(now), canceledAt: IsNull() })
-                .andWhere(`to_char("date", 'YYYY-MM-DD') = :day`, { day })
-                .returning(['userId', 'date'])
-                .execute();
-            return raw as Array<{ user_id: string | null; date: Date }>;
-        });
 
-        return canceled
-            .map(({ user_id, date }) => ({ userId: user_id, date }))
-            .sort((a, b) => a.date.getTime() - b.date.getTime());
+            const active = {
+                providerId,
+                canceledAt: IsNull(),
+                date: And(
+                    MoreThan(now),
+                    Raw((dateFieldName: string) => `to_char(${dateFieldName}, 'YYYY-MM-DD') = :day`, { day }),
+                ),
+            };
+            // O lock do dia impede que surjam outros até o UPDATE.
+            const canceled = await lockInOrder(manager, Appointment, active);
+            await manager.update(Appointment, active, { canceledAt: now, canceledByProvider: true, slotReleased: true });
+            return canceled.map(({ userId, date }) => ({ userId, date })).sort(byDate);
+        });
     }
 
     public async reopenDay(providerId: string, day: string): Promise<void> {

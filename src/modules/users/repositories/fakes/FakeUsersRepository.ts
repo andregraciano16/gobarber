@@ -16,6 +16,8 @@ class FakeUsersRepository implements IUserRepository {
 
     private users: User[] = [];
 
+    private deletedIds = new Set<string>();
+
     public async findByEmail(email: string): Promise<User | undefined> {
         const findUser = this.users.find(user => user.email === normalizeEmail(email));
         return findUser && copy(findUser);
@@ -50,8 +52,32 @@ class FakeUsersRepository implements IUserRepository {
         return copy(user);
     }
 
-    public async promoteToProvider(id: string): Promise<void> {
+    public async updateAvatar(id: string, avatar: string): Promise<{ user: User; previousAvatar: string | null } | undefined> {
+        const previousAvatar = this.users.find(user => user.id === id)?.avatar ?? null;
+        const user = await this.update(id, { avatar });
+        return user && { user, previousAvatar };
+    }
+
+    public async promoteToProvider(id: string): Promise<boolean> {
         this.setProvider(id, true);
+        return this.users.some(user => user.id === id);
+    }
+
+    // No banco, quem exclui é o repositório de agendamentos, e a linha fica, sem dados.
+    public deleteUser(id: string, password?: string): User | undefined {
+        const deleted = this.users.find(user => user.id === id && (password === undefined || user.password === password));
+
+        if (deleted) {
+            this.users = this.users.filter(user => user !== deleted);
+            this.deletedIds.add(id);
+        }
+
+        return deleted;
+    }
+
+    // Só para os outros repositórios falsos: muitos testes usam ids que não estão cadastrados.
+    public isDeleted(id: string | null): boolean {
+        return id !== null && this.deletedIds.has(id);
     }
 
     // No banco, quem remove é o repositório de agendamentos.

@@ -1,13 +1,21 @@
 import { randomUUID } from 'crypto';
 import IUserTokenRepository from '@modules/users/repositories/IUserTokenRepository';
 import UserToken from '@modules/users/infra/typeorm/entities/UserToken';
+import FakeUsersRepository from './FakeUsersRepository';
 
 
 class FakeUserTokenRepository implements IUserTokenRepository {
 
     private userTokens: UserToken[] = [];
 
-    public async generate(userId: string): Promise<UserToken> {
+    // Sem os usuários, generate não confere se a conta foi excluída.
+    constructor(private users?: FakeUsersRepository) { }
+
+    public async generate(userId: string): Promise<UserToken | undefined> {
+        if (this.users?.isDeleted(userId)) {
+            return undefined;
+        }
+
         const userToken = new UserToken();
 
         Object.assign(userToken, {

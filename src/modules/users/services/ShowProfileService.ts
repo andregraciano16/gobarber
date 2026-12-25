@@ -1,7 +1,7 @@
 import { injectable, inject } from 'tsyringe';
 
 import User from '../infra/typeorm/entities/User';
-import AppError from '../../../shared/error/AppError';
+import InvalidSessionError from '../errors/InvalidSessionError';
 import IUserRepository from '../repositories/IUserRepository';
 
 interface IRequest {
@@ -20,7 +20,7 @@ class ShowProfileService {
         const user = await this.userRepository.findById(userId);
 
         if (!user) {
-            throw new AppError('User not found')
+            throw new InvalidSessionError();
         }
 
         delete (user as { password?: string }).password;

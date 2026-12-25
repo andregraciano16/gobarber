@@ -25,11 +25,10 @@ class PromoteProviderService {
     public async execute({ email }: IRequest): Promise<IResponse> {
         const user = await this.userRepository.findByEmail(email);
 
-        if (!user) {
+        // Também quando a conta é excluída depois da busca.
+        if (!user || !(await this.userRepository.promoteToProvider(user.id))) {
             throw new AppError('User not found', 404);
         }
-
-        await this.userRepository.promoteToProvider(user.id);
 
         return { user, changed: !user.isProvider };
     }

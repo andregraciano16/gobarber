@@ -23,6 +23,14 @@ describe('PromoteProviderService', () => {
         expect(await fakeUsersRepository.findAllProviders()).toMatchObject([{ id }]);
     });
 
+    it('should refuse who deletes the account after the search', async () => {
+        const user = await fakeUsersRepository.create({ name: 'Ana', email: 'ana@example.com', password: '123456' });
+        fakeUsersRepository.deleteUser(user.id);
+        jest.spyOn(fakeUsersRepository, 'findByEmail').mockResolvedValueOnce(user);
+
+        await expect(promoteProvider.execute({ email: user.email })).rejects.toMatchObject({ statusCode: 404 });
+    });
+
     it('should refuse an email without user', async () => {
         await expect(promoteProvider.execute({ email: 'ana@example.com' })).rejects.toMatchObject({ statusCode: 404 });
     });

@@ -38,6 +38,21 @@
 - Trocar a senha encerra na hora todas as sessões abertas; quem trocou continua conectado com o `token` novo que vem na resposta do `PUT /profile` (o campo só aparece quando a senha muda). Trocar nome, e-mail ou foto não encerra sessões.
 - Se a senha mudar enquanto outra troca de senha ou de e-mail está em andamento, esta é recusada como senha atual incorreta.
 
+# Exclusão da conta
+
+**RF**
+
+- O usuário deve poder excluir a própria conta e, antes, ver quantos agendamentos futuros serão cancelados.
+
+**RN**
+
+- A exclusão pede a senha atual e é imediata e definitiva: não há prazo para desistir nem como recuperar a conta.
+- O cadastro fica no banco sem nome, e-mail, senha nem foto, só para os agendamentos continuarem ligados a ele. Isso não torna a pessoa irreconhecível: o id é o mesmo, e com ele um backup antigo diz quem era; o barbeiro também pode lembrar pelo dia e hora. Para o resto do sistema a conta não existe mais: as sessões, os links de senha e o login deixam de valer, e ninguém a vê nas listas.
+- Os agendamentos futuros são cancelados, inclusive a menos de 2 horas, e a outra parte é avisada sem o nome. Os do cliente liberam o horário; os do barbeiro continuam na lista do cliente como cancelados por ele. Os já iniciados e os passados não mudam.
+- São apagados os dias fechados do barbeiro e os avisos que a pessoa recebeu ou causou. Assim, a outra parte perde também os que ainda não tinha lido, menos os da própria exclusão.
+- Nos agendamentos que ficam, o cliente ou o prestador excluído aparece como `null`.
+- O mesmo e-mail pode se cadastrar de novo: é outra conta, de cliente, e não herda nada.
+
 
 # Barbeiros
 
@@ -47,7 +62,7 @@
 - O barbeiro continua podendo agendar como cliente com outros barbeiros.
 - Só barbeiros aparecem na lista, têm disponibilidade, recebem agendamentos, veem a agenda e fecham dias.
 - Promover ou remover vale na requisição seguinte, sem precisar entrar de novo.
-- Quem tem agendamento futuro ativo na agenda não pode deixar de ser barbeiro, nem com um agendamento feito no mesmo instante.
+- Quem tem agendamento futuro ativo na agenda não pode deixar de ser barbeiro, nem com um agendamento feito no mesmo instante. A [exclusão da conta](#exclusão-da-conta) é a exceção: ela os cancela.
 - Quem deixou de ser barbeiro ainda cancela e libera os horários da agenda que teve.
 
 # Painel do prestador
@@ -113,16 +128,16 @@
 
 ## Rotas
 
-Todas exigem login. `GET /appointments/me` e as de `/closed-days` são só para barbeiros: aos outros, respondem 403 com `Only providers can access this resource`, e a sessão continua valendo.
+Todas exigem login. Com a conta excluída, respondem 401 com `Invalid JWT token`. `GET /appointments/me` e as de `/closed-days` são só para barbeiros: aos outros, respondem 403 com `Only providers can access this resource`, e a sessão continua valendo.
 
 | Rota | Resposta |
 | --- | --- |
-| `GET /appointments` | Próximos agendamentos ativos do cliente, do mais próximo ao mais distante: `id`, `date` (ISO 8601 em UTC), `local_date` ("yyyy-MM-dd") e `time` ("HH:mm") no fuso do negócio, `cancelable` (ainda está no prazo) e `provider` (`id`, `name` e `avatar_url`, ou `null` se foi excluído) |
+| `GET /appointments` | Próximos agendamentos ativos do cliente, do mais próximo ao mais distante: `id`, `date` (ISO 8601 em UTC), `local_date` ("yyyy-MM-dd") e `time` ("HH:mm") no fuso do negócio, `cancelable` (ainda está no prazo) e `provider` (`id`, `name` e `avatar_url`, ou `null` se ele excluiu a conta) |
 | `GET /appointments?include_canceled=true` | O mesmo, mais os cancelados pelo prestador desde o início do dia de hoje, com `cancelable` falso. Cada item ganha `canceled_by_provider`. `false` equivale a não enviar o parâmetro |
 | `POST /appointments` | Cria o agendamento. `providerId` e `date` são obrigatórios; 400 com `Provider not found` se ele não existe ou não é barbeiro |
 | `PATCH /appointments/:id/cancel` | 204 sem corpo, também se já estava cancelado; 404 se não existe ou se quem pede não é o cliente nem o prestador dele; 400 fora do prazo de quem pede |
 | `PATCH /appointments/:id/release` | Libera o horário que o prestador cancelou. 204 sem corpo, também se já estava livre (liberado antes ou cancelado pelo cliente); 404 se não existe ou se quem pede não é o prestador dele; 400 se está ativo ou se o horário já começou |
-| `GET /appointments/me?year=&month=&day=` | Agenda do prestador no dia. `canceled_at` é `null` nos ativos, `canceled_by_provider` diz se foi o prestador que cancelou, e `slot_released`, se ele liberou o horário ou se o cancelamento veio do fechamento do dia |
+| `GET /appointments/me?year=&month=&day=` | Agenda do prestador no dia. `canceled_at` é `null` nos ativos, `canceled_by_provider` diz se foi o prestador que cancelou, e `slot_released`, se ele liberou o horário ou se o cancelamento veio do fechamento do dia. `user` traz `id`, `name` e `avatar_url`, ou `null` se o cliente excluiu a conta |
 | `GET /closed-days?year=&month=` | Dias que o usuário fechou no mês, em ordem: `["2026-12-29", ...]` |
 | `PUT /closed-days/:day` | Fecha o dia ("yyyy-MM-dd") na agenda de quem pede. 204 sem corpo, também se já estava fechado, sem avisar de novo; 400 se o dia já passou ou está a mais de 1 ano |
 | `DELETE /closed-days/:day` | Reabre o dia. 204 sem corpo, também se já estava aberto |
@@ -131,6 +146,8 @@ Todas exigem login. `GET /appointments/me` e as de `/closed-days` são só para 
 | `GET /providers/:providerId/day-availability?year=&month=&day=` | Horários do dia; no dia fechado, os 10 vêm indisponíveis. 404 se não existe ou não é barbeiro |
 | `GET /notifications` | Até 50 notificações não lidas do usuário, da mais recente à mais antiga: `id`, `content` e `created_at` (ISO 8601 em UTC) |
 | `PATCH /notifications/read` | Marca como lidas as notificações do corpo `{"ids": [...]}` (1 a 50 UUIDs). 204 sem corpo, também se já estavam lidas; ids de outra pessoa ou inexistentes são ignorados |
+| `GET /profile/deletion` | Agendamentos futuros ativos que a exclusão da conta cancelaria: `{"as_client": 1, "as_provider": 0}` |
+| `POST /profile/deletion` | Exclui a conta de quem pede. Corpo `{"password": "..."}`; 204 sem corpo; 400 com `Old password does not match` se a senha não confere; 429 no [limite de tentativas](#limite-de-tentativas) |
 
 - O usuário devolvido por `POST /users`, `POST /sessions` (em `user`), `GET /profile`, `PUT /profile` e `PATCH /users/avatar` traz `is_provider`: se ele é barbeiro.
 - `year` (1970 a 9999), `month` (1 a 12) e `day` são inteiros obrigatórios, uma vez cada, e o dia precisa existir no mês. Outros parâmetros são ignorados.
@@ -182,7 +199,7 @@ Ele perde a agenda e deixa de receber agendamentos, mas os que já existem conti
 A cada pull request (e a cada push no `master`), o GitHub Actions roda, em dois jobs:
 
 - **Verificar:** checagem de tipos, lint, testes e build.
-- **Integração:** migrations num banco vazio, os testes do limite de tentativas e do cache com Redis real e a API compilada respondendo a cadastro, login, promoção e remoção de barbeiros pelo comando (a remoção também simultânea a agendamentos), listagem, agendamento, cancelamento (pelo cliente e pelo prestador), liberação de horário, fechamento de dia (também simultâneo a agendamentos) e notificações.
+- **Integração:** migrations num banco vazio, os testes do limite de tentativas e do cache com Redis real e a API compilada respondendo a cadastro, login, promoção e remoção de barbeiros pelo comando (a remoção também simultânea a agendamentos), listagem, agendamento, cancelamento (pelo cliente e pelo prestador), liberação de horário, fechamento de dia (também simultâneo a agendamentos), notificações e exclusão da conta (também simultânea a agendamentos, a fechamento de dia e a outra exclusão).
 
 O resultado vermelho avisa que algo falhou, mas não bloqueia o merge.
 
@@ -297,7 +314,64 @@ Para voltar à versão anterior:
 2. Pare a API nova e suba a antiga. Todos voltam a aparecer como barbeiros e a poder receber agendamentos.
 3. A coluna pode ficar: a API antiga a ignora, e as promoções continuam gravadas. Se precisar desfazê-la, com a API parada, anote antes o resultado de `list`: `yarn migration:revert` (se esta for a última migration) apaga as promoções.
 
+**Implantação da exclusão de contas** (`AddAccountDeletion`), nesta ordem:
+
+1. Pare a API.
+2. Faça um backup. Ele guarda os nomes que o próximo passo tira: também precisa [vencer](#backups-e-contas-excluídas).
+3. Rode `yarn migration:run`. Ela tira o nome dos avisos já gravados, sem volta, e apaga os destinados a quem não existe mais.
+4. Suba a API nova. O app e o web anteriores continuam funcionando com ela.
+5. Publique o web e depois o app.
+
+Não misture as versões da API e do banco, nem deixe instâncias antigas rodando: a API antiga com o banco novo não reconhece as contas excluídas e grava avisos com nome e sem autor, que a exclusão não acha; a API nova com o banco antigo responde 500 a tudo que envolve usuários, inclusive o login.
+
+Para voltar à versão anterior:
+
+1. Volte o app e o web, para ninguém mais excluir a conta. No app já instalado, a exclusão passa a mostrar erro.
+2. Pare a API.
+3. Se alguma conta foi excluída, `yarn migration:revert` aborta sem alterar nada. Faça um backup e apague-as: `DELETE FROM users WHERE deleted_at IS NOT NULL;`. Os agendamentos ficam, mas deixam de indicar de quem eram.
+4. Rode `yarn migration:revert` (se esta for a última migration). Os nomes tirados dos avisos não voltam.
+5. Suba a API antiga.
+
 Para usar outro banco (por exemplo, um banco descartável de testes), sobrescreva a variável: `DB_NAME=outro_banco yarn migration:run`.
+
+## Backups e contas excluídas
+
+Restaurar um backup traz de volta as contas excluídas depois dele. A cada exclusão, a API registra no log só o id e a data:
+
+```
+Account deleted: 0b9b1c1e-5d0e-4c57-9f0a-3a1d2c4b5e6f 2026-12-24T12:00:00.000Z
+```
+
+Guarde esse log fora do servidor, por pelo menos tanto tempo quanto os backups.
+
+1. Pare a API.
+2. **Antes de restaurar**, se o banco atual ainda responde, salve a lista das contas excluídas, que é mais completa que o log: `SELECT id, deleted_at FROM users WHERE deleted_at IS NOT NULL;`
+3. Restaure e rode `yarn migration:run`.
+4. Para cada conta da lista (ou do log, posterior ao backup), rode no `psql`, com o id e a data dela:
+
+```sql
+\set id '0b9b1c1e-5d0e-4c57-9f0a-3a1d2c4b5e6f'
+\set data '2026-12-24T12:00:00.000Z'
+BEGIN;
+SELECT avatar FROM users WHERE id = :'id';
+DELETE FROM user_tokens WHERE user_id = :'id';
+DELETE FROM closed_days WHERE provider_id = :'id';
+DELETE FROM notifications WHERE :'id' IN (author_id, recipient_id);
+UPDATE appointments SET canceled_at = :'data' WHERE user_id = :'id' AND canceled_at IS NULL AND date > :'data';
+UPDATE appointments SET canceled_at = :'data', canceled_by_provider = true, slot_released = true
+WHERE provider_id = :'id' AND canceled_at IS NULL AND date > :'data';
+UPDATE users SET name = NULL, email = NULL, password = NULL, avatar = NULL, is_provider = false, deleted_at = :'data'
+WHERE id = :'id';
+COMMIT;
+```
+
+O último `UPDATE` responde `UPDATE 1`, ou `UPDATE 0` se a conta foi criada depois do backup: ela não voltou, e não há o que fazer. Apague de `tmp/uploads` a foto que o `SELECT` mostrar. Ninguém é avisado desses cancelamentos de novo.
+
+A exclusão não alcança as cópias fora do banco. Defina um prazo para apagar:
+
+- os backups;
+- os logs do Postgres (os erros podem trazer nome e e-mail) e os do proxy (IP);
+- os registros do serviço de e-mail (endereço e mensagens enviadas).
 
 ## Variáveis de ambiente
 
@@ -378,8 +452,8 @@ Sempre ligado, independente de `RATE_LIMIT_ENABLED`. Os números ficam em `src/c
 | --- | --- | --- | --- | --- |
 | Login | e-mail + IP | 5 falhas em 15 min | 15 min | sim |
 | Login | e-mail (qualquer IP) | 50 falhas em 1 h | 15 min | não |
-| Login e senha atual do perfil | IP | 30 falhas em 15 min | 15 min | não |
-| Senha atual do perfil | usuário | 5 falhas em 15 min | 15 min | sim |
+| Login e senha atual | IP | 30 falhas em 15 min | 15 min | não |
+| Senha atual (perfil e exclusão da conta) | usuário | 5 falhas em 15 min | 15 min | sim |
 | Recuperação de senha | e-mail | 3 pedidos em 1 h | responde 204, mas não envia e-mail | - |
 | Recuperação de senha | IP | 10 pedidos em 1 h | até o fim da janela | - |
 | Cadastro (`POST /users`) | IP | 20 pedidos em 1 h | até o fim da janela | - |
@@ -387,7 +461,7 @@ Sempre ligado, independente de `RATE_LIMIT_ENABLED`. Os números ficam em `src/c
 | Agendamento (`POST /appointments`) | cliente | 20 pedidos em 1 h | até o fim da janela | - |
 
 - O bloqueio responde 429 com o cabeçalho `Retry-After` e o corpo `{"status":"error","message":"Too many attempts","retryAfter":<segundos>}`, mesmo com a senha certa. Tentar durante o bloqueio não o prolonga.
-- Redefinir ou trocar a senha libera a conta (login em qualquer IP e senha atual do perfil); o limite por IP continua valendo.
+- Redefinir ou trocar a senha libera a conta (login em qualquer IP e senha atual); o limite por IP continua valendo.
 - Todo pedido de recuperação conta para o IP, inclusive os que já passaram do limite do e-mail.
 - No cadastro contam os sucessos e os e-mails repetidos (corpo inválido não conta).
 - Na troca de e-mail contam as trocas aceitas e os e-mails repetidos, só depois de a senha atual conferir (senha errada entra nos limites de senha). Mudar nome, senha, foto ou só a caixa do e-mail não conta.
@@ -415,3 +489,11 @@ As notificações agora ficam no Postgres. As notificações antigas que estavam
 ## Upload de avatar
 
 `PATCH /users/avatar` aceita apenas JPEG, PNG ou WebP, com até 2 MB (400 para tipo inválido, 413 para arquivo grande).
+
+A foto em uso fica em `tmp/uploads`; o envio passa antes por `tmp`. A anterior é apagada na troca, e a última, na exclusão da conta. Podem sobrar arquivos com a imagem de alguém:
+
+- Se apagar a foto falhar, o pedido vale mesmo assim, e o log traz `Failed to delete the avatar file:` com o nome do arquivo: apague-o à mão.
+- Se a API cair logo depois de excluir uma conta, a foto fica, os avisos do cancelamento se perdem e a exclusão pode não aparecer no log (`SELECT id, deleted_at FROM users WHERE deleted_at IS NOT NULL;` mostra todas).
+- Se ela cair durante um envio, sobra um arquivo em `tmp` ou em `tmp/uploads`. Neste, também sobra se o banco falhar logo depois de o arquivo ser gravado.
+
+Com a API parada, pode apagar os arquivos soltos em `tmp` e os de `tmp/uploads` que não estejam em `SELECT avatar FROM users WHERE avatar IS NOT NULL;`.

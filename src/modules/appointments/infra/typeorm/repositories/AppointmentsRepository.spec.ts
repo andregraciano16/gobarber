@@ -1,8 +1,10 @@
-import { IsNull, MoreThan, MoreThanOrEqual, QueryFailedError } from 'typeorm';
+import { Equal, In, IsNull, MoreThan, MoreThanOrEqual, QueryFailedError } from 'typeorm';
 
 import AppDataSource from '@shared/infra/typeorm/data-source';
 import AppError from '@shared/error/AppError';
 import User from '@modules/users/infra/typeorm/entities/User';
+import UserToken from '@modules/users/infra/typeorm/entities/UserToken';
+import Notification from '@modules/notifications/infra/typeorm/entities/Notification';
 import Appointment from '../entities/Appointment';
 import ClosedDay from '../entities/ClosedDay';
 import AppointmentsRepository from './AppointmentsRepository';
@@ -17,7 +19,7 @@ const queryBuilder = {
     execute: jest.fn(),
     getRawMany: jest.fn(),
     ...Object.fromEntries(
-        ['insert', 'into', 'values', 'orIgnore', 'update', 'set', 'select', 'where', 'andWhere', 'orderBy', 'returning'].map(
+        ['insert', 'into', 'values', 'orIgnore', 'select', 'where', 'andWhere', 'orderBy'].map(
             step => [step, jest.fn().mockReturnThis()],
         ),
     ),
@@ -26,6 +28,7 @@ const queryBuilder = {
 const manager = {
     query: jest.fn(),
     findOne: jest.fn(),
+    find: jest.fn(),
     countBy: jest.fn(),
     update: jest.fn(),
     existsBy: jest.fn(),
@@ -40,6 +43,7 @@ const ormRepository = {
     create: jest.fn(data => ({ ...data })),
     findOne: jest.fn(),
     find: jest.fn(),
+    countBy: jest.fn(),
     update: jest.fn(),
 };
 
@@ -64,13 +68,24 @@ describe('AppointmentsRepository', () => {
         (AppDataSource.getRepository as jest.Mock).mockReturnValue(ormRepository);
         manager.transaction.mockImplementation((_, run) => run(manager));
         manager.findOne.mockResolvedValue({ id: 'provider' });
+        manager.find.mockResolvedValue([{ id: 'provider', isProvider: true }, { id: 'user', isProvider: false }]);
         appointmentsRepository = new AppointmentsRepository();
     });
 
     const LOCK = ['SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', ['closed-day:provider:2020-05-10']];
     const order = (...mocks: jest.Mock[]) => mocks.map(mock => mock.mock.invocationCallOrder[0]);
 
-    it('should lock the day, the provider, check that it is open and only then save, in the same transaction', async () => {
+    const activeUsers = (...ids: string[]) => [
+        User,
+        {
+            select: { id: true, isProvider: true },
+            where: { id: In(ids) },
+            order: { id: 'ASC' },
+            lock: { mode: 'pessimistic_read' },
+        },
+    ];
+
+    it('should lock the day, both users, check that it is open and only then save, in the same transaction', async () => {
         const appointment = await appointmentsRepository.create(data);
 
         expect(appointment).toMatchObject(data);
@@ -78,21 +93,121 @@ describe('AppointmentsRepository', () => {
         expect(manager.query.mock.calls).toEqual([LOCK]);
         expect(manager.existsBy.mock.calls).toEqual([[ClosedDay, { providerId: 'provider', day: '2020-05-10' }]]);
         expect(manager.save.mock.calls).toEqual([[appointment]]);
-        expect(manager.findOne.mock.calls).toEqual([
-            [User, { select: { id: true }, where: { id: 'provider', isProvider: true }, lock: { mode: 'pessimistic_read' } }],
-        ]);
-        const steps = order(manager.query, manager.findOne, manager.existsBy, manager.save);
+        expect(manager.find.mock.calls).toEqual([activeUsers('provider', 'user')]);
+        const steps = order(manager.query, manager.find, manager.existsBy, manager.save);
         expect(steps).toEqual([...steps].sort((a, b) => a - b));
     });
 
-    it('should refuse who is not a provider, without saving', async () => {
+    it.each([
+        ['who is not a provider', [{ id: 'provider', isProvider: false }, { id: 'user' }], 'Provider not found', 400],
+        ['a deleted provider', [{ id: 'user', isProvider: true }], 'Provider not found', 400],
+        ['a deleted client', [{ id: 'provider', isProvider: true }], 'Invalid JWT token', 401],
+        ['both deleted', [], 'Invalid JWT token', 401],
+    ])('should refuse %s, without saving', async (_, users, message, statusCode) => {
+        manager.find.mockResolvedValueOnce(users);
+
+        await expect(appointmentsRepository.create(data)).rejects.toMatchObject({ message, statusCode });
+        expect(manager.save).not.toHaveBeenCalled();
+    });
+
+    describe('deleteUser', () => {
+        const now = new Date(2020, 4, 10, 12);
+        const active = { date: MoreThan(now), canceledAt: IsNull() };
+        const at = (hour: number) => ({ id: String(hour), userId: 'user', providerId: 'provider', date: new Date(2020, 4, 10, hour) });
+
+        it('should lock the account with the checked password and then clean everything, locking in order', async () => {
+            manager.findOne.mockResolvedValueOnce({ id: 'user', avatar: 'avatar.jpg' });
+            manager.find.mockResolvedValueOnce([]).mockResolvedValueOnce([at(15), at(13)]);
+
+            await expect(appointmentsRepository.deleteUser('user', 'hash', now)).resolves.toEqual({
+                avatar: 'avatar.jpg',
+                canceled: [at(13), at(15)],
+            });
+
+            expect(manager.transaction).toHaveBeenCalledWith('READ COMMITTED', expect.any(Function));
+            // Quem segura o lock do dia pode estar esperando a linha do usuário.
+            expect(manager.query).not.toHaveBeenCalled();
+            expect(manager.findOne.mock.calls).toEqual([
+                [User, {
+                    select: { id: true, avatar: true },
+                    where: { id: 'user', password: Equal('hash') },
+                    lock: { mode: 'pessimistic_write' },
+                }],
+            ]);
+            const inOrder = { order: { id: 'ASC' }, lock: { mode: 'pessimistic_write' } };
+            const asClient = { userId: 'user', ...active };
+            const asProvider = { providerId: 'user', ...active };
+            expect(manager.find.mock.calls).toEqual([
+                [Notification, { where: [{ author_id: 'user' }, { recipient_id: 'user' }], ...inOrder }],
+                [Appointment, { where: [asClient, asProvider], ...inOrder }],
+            ]);
+            expect(manager.delete.mock.calls).toEqual([
+                [UserToken, { userId: 'user' }],
+                [ClosedDay, { providerId: 'user' }],
+                [Notification, { author_id: 'user' }],
+                [Notification, { recipient_id: 'user' }],
+            ]);
+            expect(manager.update.mock.calls).toEqual([
+                [Appointment, asClient, { canceledAt: now }],
+                [Appointment, asProvider, { canceledAt: now, canceledByProvider: true, slotReleased: true }],
+                [User, { id: 'user' }, {
+                    name: expect.any(Function),
+                    email: expect.any(Function),
+                    password: expect.any(Function),
+                    avatar: expect.any(Function),
+                    isProvider: false,
+                    deletedAt: now,
+                }],
+            ]);
+            const { name, email, password, avatar } = manager.update.mock.calls[2][2];
+            expect([name(), email(), password(), avatar()]).toEqual(Array(4).fill('NULL'));
+            const steps = [
+                manager.findOne.mock.invocationCallOrder[0],
+                manager.delete.mock.invocationCallOrder[0],
+                manager.find.mock.invocationCallOrder[0],
+                manager.delete.mock.invocationCallOrder[2],
+                manager.find.mock.invocationCallOrder[1],
+                manager.update.mock.invocationCallOrder[0],
+            ];
+            expect(steps).toEqual([...steps].sort((a, b) => a - b));
+        });
+
+        it('should change nothing when the account is gone or the password is another', async () => {
+            manager.findOne.mockResolvedValueOnce(null);
+
+            await expect(appointmentsRepository.deleteUser('user', 'hash', now)).resolves.toBeUndefined();
+
+            [manager.find, manager.delete, manager.update].forEach(mock => expect(mock).not.toHaveBeenCalled());
+        });
+
+        it('should count the next active appointments of each side', async () => {
+            ormRepository.countBy.mockResolvedValueOnce(2).mockResolvedValueOnce(3);
+
+            await expect(appointmentsRepository.countActiveAfter('user', now)).resolves.toEqual({ asClient: 2, asProvider: 3 });
+
+            expect(ormRepository.countBy.mock.calls).toEqual([
+                [{ userId: 'user', ...active }],
+                [{ providerId: 'user', ...active }],
+            ]);
+        });
+    });
+
+    it('should not remove a provider who deleted the account', async () => {
         manager.findOne.mockResolvedValueOnce(null);
 
-        await expect(appointmentsRepository.create(data)).rejects.toMatchObject({
-            message: 'Provider not found',
-            statusCode: 400,
+        await expect(appointmentsRepository.removeProvider('provider', new Date())).resolves.toBeUndefined();
+
+        expect(manager.update).not.toHaveBeenCalled();
+    });
+
+    it('should not close a day of a deleted account', async () => {
+        manager.find.mockResolvedValueOnce([]);
+
+        await expect(appointmentsRepository.closeDay('provider', '2020-05-10', new Date())).rejects.toMatchObject({
+            message: 'Invalid JWT token',
+            statusCode: 401,
         });
-        expect(manager.save).not.toHaveBeenCalled();
+        expect(queryBuilder.insert).not.toHaveBeenCalled();
     });
 
     it.each([
@@ -134,15 +249,13 @@ describe('AppointmentsRepository', () => {
         expect(manager.save).not.toHaveBeenCalled();
     });
 
-    it('should lock the day, close it and cancel the next active appointments, in the same transaction', async () => {
+    it('should lock the day and the provider, close it and cancel, locked in order, the next active appointments', async () => {
         const now = new Date(2020, 4, 10, 12);
         const at = (hour: number) => new Date(2020, 4, 10, hour);
-        queryBuilder.execute.mockResolvedValueOnce({}).mockResolvedValueOnce({
-            raw: [
-                { user_id: 'user', date: at(15) },
-                { user_id: null, date: at(13) },
-            ],
-        });
+        manager.find.mockResolvedValueOnce([{ id: 'provider' }]).mockResolvedValueOnce([
+            { id: '1', userId: 'user', date: at(15) },
+            { id: '2', userId: null, date: at(13) },
+        ]);
 
         const canceled = await appointmentsRepository.closeDay('provider', '2020-05-10', now);
 
@@ -155,18 +268,29 @@ describe('AppointmentsRepository', () => {
         expect(queryBuilder.into).toHaveBeenCalledWith(ClosedDay);
         expect(queryBuilder.values).toHaveBeenCalledWith({ providerId: 'provider', day: '2020-05-10' });
         expect(queryBuilder.orIgnore).toHaveBeenCalled();
-        expect(queryBuilder.update).toHaveBeenCalledWith(Appointment);
-        expect(queryBuilder.set).toHaveBeenCalledWith({ canceledAt: now, canceledByProvider: true, slotReleased: true });
-        expect(queryBuilder.where).toHaveBeenCalledWith({ providerId: 'provider', date: MoreThan(now), canceledAt: IsNull() });
-        expect(queryBuilder.andWhere).toHaveBeenCalledWith(expect.stringContaining('to_char'), { day: '2020-05-10' });
-        const [locked, closed, updated] = order(manager.query, queryBuilder.insert, queryBuilder.update);
-        expect(locked).toBeLessThan(closed);
-        expect(closed).toBeLessThan(updated);
+        const [users, appointments] = manager.find.mock.calls;
+        expect(users).toEqual(activeUsers('provider'));
+        const [, { where }] = appointments;
+        expect(appointments).toEqual([Appointment, { where, order: { id: 'ASC' }, lock: { mode: 'pessimistic_write' } }]);
+        expect(where).toEqual({ providerId: 'provider', canceledAt: IsNull(), date: expect.anything() });
+        const [after, sameDay] = where.date.value;
+        expect(after).toEqual(MoreThan(now));
+        expect(sameDay.getSql('"date"')).toContain('to_char("date"');
+        expect(sameDay.objectLiteralParameters).toEqual({ day: '2020-05-10' });
+        expect(manager.update.mock.calls).toEqual([
+            [Appointment, where, { canceledAt: now, canceledByProvider: true, slotReleased: true }],
+        ]);
+        const steps = [
+            ...order(manager.query, manager.find, queryBuilder.insert),
+            manager.find.mock.invocationCallOrder[1],
+            ...order(manager.update),
+        ];
+        expect(steps).toEqual([...steps].sort((a, b) => a - b));
     });
 
     it('should let the transaction undo the closing when canceling fails', async () => {
         const failure = databaseError('57014', '');
-        queryBuilder.execute.mockResolvedValueOnce({}).mockRejectedValueOnce(failure);
+        manager.update.mockRejectedValueOnce(failure);
 
         await expect(appointmentsRepository.closeDay('provider', '2020-05-10', new Date())).rejects.toBe(failure);
         // Quem desfaz é a transação: a falha precisa sair de dentro dela.

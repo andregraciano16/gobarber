@@ -54,6 +54,17 @@ describe('RemoveProviderService', () => {
         expect(await isProvider()).toBe(false);
     });
 
+    it('should refuse who deletes the account after the search', async () => {
+        const findByEmail = fakeUsersRepository.findByEmail.bind(fakeUsersRepository);
+        jest.spyOn(fakeUsersRepository, 'findByEmail').mockImplementationOnce(async address => {
+            const user = await findByEmail(address);
+            fakeUsersRepository.deleteUser(id);
+            return user;
+        });
+
+        await expect(removeProvider.execute({ email })).rejects.toMatchObject({ statusCode: 404 });
+    });
+
     it('should refuse an email without user', async () => {
         await expect(removeProvider.execute({ email: 'bia@example.com' })).rejects.toMatchObject({ statusCode: 404 });
     });

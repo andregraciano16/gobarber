@@ -20,7 +20,7 @@ describe('AddUnreadIndexToNotifications', () => {
             where: '"read" = false',
             isUnique: false,
         });
-        expect(getMetadataArgsStorage().indices.filter(({ target }) => target === Notification)).toEqual([
+        expect(getMetadataArgsStorage().indices.filter(({ target, name }) => target === Notification && name === index.name)).toEqual([
             expect.objectContaining({ name: index.name, columns: index.columnNames, where: index.where }),
         ]);
         expect(dropIndex.mock.calls).toEqual([['notifications', index.name]]);

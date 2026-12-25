@@ -8,23 +8,24 @@ interface IRequest {
     userRepository: IUserRepository;
     notificationRepository: INotificationRepository;
     providerId: string;
-    // Nulo quando o cliente foi excluído: não há quem avisar.
+    // Nulo quando o agendamento está sem cliente: não há quem avisar.
     clientId: string | null;
     date: Date;
 }
+
+export const canceledByProviderText = (date: Date, name: string) =>
+    `Seu horário de ${format(date, "dd/MM/yyyy 'às' HH:mm")} foi cancelado pelo cabeleireiro${name && `: ${name}`}`;
 
 export default async function notifyCanceledByProvider({ providerId, clientId, date, ...repositories }: IRequest): Promise<void> {
     if (!clientId) {
         return;
     }
 
-    const formattedDate = format(date, "dd/MM/yyyy 'às' HH:mm");
-
     await notifyAppointment({
         ...repositories,
         recipientId: clientId,
         authorId: providerId,
-        content: name => `Seu horário de ${formattedDate} foi cancelado pelo cabeleireiro${name && `: ${name}`}`,
+        content: name => canceledByProviderText(date, name),
         failureMessage: 'Failed to notify the client about the canceled appointment:',
     });
 }

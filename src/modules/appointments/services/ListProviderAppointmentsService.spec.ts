@@ -75,7 +75,7 @@ describe('ListProviderAppointments', () => {
     it('should return only public data of the client, from the database and from the cache', async () => {
         const { id, date, user } = await createWithClient();
         const findAll = jest.spyOn(fakeAppointmentsRepository, 'findAllInDayFromProvider');
-        const expected = [{ id, date, time: '08:00', canceled_at: null, canceled_by_provider: false, slot_released: false, user: { id: 'client', name: 'John Doe', avatar_url: user.avatarUrl } }];
+        const expected = [{ id, date, time: '08:00', canceled_at: null, canceled_by_provider: false, slot_released: false, user: { id: 'client', name: 'John Doe', avatar_url: user?.avatarUrl } }];
 
         expect(await listProviderAppointmentsService.execute(day)).toEqual(expected);
         // O cache guarda JSON: a data volta como texto, igual à resposta HTTP.

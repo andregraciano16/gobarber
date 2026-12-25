@@ -35,7 +35,7 @@ describe('notifications routes', () => {
     };
 
     const notify = async (content: string, minute = 0, recipient_id = user.id) => {
-        const notification = await notifications.create({ recipient_id, content });
+        const notification = (await notifications.create({ recipient_id, author_id: null, content }))!;
         notification.created_at = new Date(Date.UTC(2020, 4, 10, 13, minute));
         return notification;
     };

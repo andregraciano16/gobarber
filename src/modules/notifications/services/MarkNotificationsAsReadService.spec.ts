@@ -10,8 +10,8 @@ describe('MarkNotificationsAsRead', () => {
         jest.useFakeTimers({ now: new Date(2020, 4, 10, 13) });
         const notifications = new FakeNotificationRepository();
         const markAsRead = new MarkNotificationsAsReadService(notifications);
-        const own = await notifications.create({ recipient_id: 'user', content: 'own' });
-        const other = await notifications.create({ recipient_id: 'other', content: 'other' });
+        const own = (await notifications.create({ recipient_id: 'user', author_id: null, content: 'own' }))!;
+        const other = (await notifications.create({ recipient_id: 'other', author_id: null, content: 'other' }))!;
         const ids = [own.id, other.id, 'missing'];
 
         jest.setSystemTime(new Date(2020, 4, 10, 14));

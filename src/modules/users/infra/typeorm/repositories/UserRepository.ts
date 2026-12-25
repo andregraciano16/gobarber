@@ -1,4 +1,4 @@
-import { Not, QueryFailedError, Repository } from 'typeorm';
+import { Equal, IsNull, Not, QueryFailedError, Repository } from 'typeorm';
 import AppDataSource from '@shared/infra/typeorm/data-source';
 import IUserRepository from '@modules/users/repositories/IUserRepository';
 import EmailAlreadyInUseError from '@modules/users/errors/EmailAlreadyInUseError';
@@ -50,15 +50,29 @@ class UsersRepository implements IUserRepository {
     public async update(id: string, changes: IUpdateUserDTO, currentPassword?: string): Promise<User | undefined> {
         const { affected } = await this.translateEmailInUse(
             this.ormRepository.update(
-                currentPassword === undefined ? { id } : { id, password: currentPassword },
+                // Equal: um null solto seria ignorado, e a senha deixaria de ser conferida.
+                { id, deletedAt: IsNull(), ...(currentPassword !== undefined && { password: Equal(currentPassword) }) },
                 changes.email === undefined ? changes : { ...changes, email: normalizeEmail(changes.email) },
             ),
         );
         return affected ? this.findById(id) : undefined;
     }
 
-    public async promoteToProvider(id: string): Promise<void> {
-        await this.ormRepository.update({ id }, { isProvider: true });
+    public async updateAvatar(id: string, avatar: string): Promise<{ user: User; previousAvatar: string | null } | undefined> {
+        return this.ormRepository.manager.transaction('READ COMMITTED', async manager => {
+            const user = await manager.findOne(User, { where: { id }, lock: { mode: 'for_no_key_update' } });
+            if (!user) {
+                return undefined;
+            }
+            const previousAvatar = user.avatar;
+            await manager.update(User, { id }, { avatar });
+            return { user: await manager.findOneByOrFail(User, { id }), previousAvatar };
+        });
+    }
+
+    public async promoteToProvider(id: string): Promise<boolean> {
+        const { affected } = await this.ormRepository.update({ id, deletedAt: IsNull() }, { isProvider: true });
+        return affected === 1;
     }
 
     public async findAllProviders({ exceptUserId }: IFindAllProvidersDTO = {}): Promise<User[]> {

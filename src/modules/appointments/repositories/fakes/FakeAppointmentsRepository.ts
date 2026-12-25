@@ -3,10 +3,13 @@ import Appointment from '../../infra/typeorm/entities/Appointment';
 import AppointmentAlreadyBookedError from '@modules/appointments/errors/AppointmentAlreadyBookedError';
 import ProviderNotFoundError from '@modules/appointments/errors/ProviderNotFoundError';
 import UserAlreadyBookedError from '@modules/appointments/errors/UserAlreadyBookedError';
+import InvalidSessionError from '@modules/users/errors/InvalidSessionError';
 import FakeUsersRepository from '@modules/users/repositories/fakes/FakeUsersRepository';
 import ICreateAppointmentDTO from '@modules/appointments/dtos/ICreateAppointmentDTO';
 import IFindAllInMonthFromProviderDTO from '../../dtos/IFindAllInMonthFromProviderDTO';
 import IFindAllInDayFromProviderDTO from '../../dtos/IFindAllInDayFromProviderDTO';
+import IDeletedUserDTO from '../../dtos/IDeletedUserDTO';
+import INextAppointmentsDTO from '../../dtos/INextAppointmentsDTO';
 import { formatDay } from '../../utils/day';
 
 import { randomUUID } from 'crypto';
@@ -28,7 +31,7 @@ class AppointmentsRepository implements IAppointmentRepository {
 
     private closedDays: Array<{ providerId: string; day: string }> = [];
 
-    // Sem os usuários, create não confere se o prestador é barbeiro.
+    // Sem os usuários, não confere se o prestador é barbeiro nem se alguém excluiu a conta.
     constructor(private users?: FakeUsersRepository) { }
 
     // Como o banco, devolve uma cópia: o que outra requisição grava depois não aparece nela.
@@ -88,6 +91,10 @@ class AppointmentsRepository implements IAppointmentRepository {
     }
 
     public async create({ providerId, userId, date }: ICreateAppointmentDTO): Promise<Appointment> {
+        if (this.users?.isDeleted(userId)) {
+            throw new InvalidSessionError();
+        }
+
         if (this.users && !(await this.users.findById(providerId))?.isProvider) {
             throw new ProviderNotFoundError();
         }
@@ -129,18 +136,48 @@ class AppointmentsRepository implements IAppointmentRepository {
         return appointment;
     }
 
-    public async removeProvider(providerId: string, now: Date): Promise<number> {
-        const active = this.appointments.filter(
-            appointment => appointment.providerId === providerId &&
-            isAfter(appointment.date, now) &&
-            !appointment.canceledAt,
-        ).length;
+    public async removeProvider(providerId: string, now: Date): Promise<number | undefined> {
+        if (this.users?.isDeleted(providerId)) {
+            return undefined;
+        }
+
+        const active = this.activeAfter(now).filter(appointment => appointment.providerId === providerId).length;
 
         if (active === 0) {
             this.users?.setProvider(providerId, false);
         }
 
         return active;
+    }
+
+    // Os links de senha e os avisos, no banco apagados junto, ficam nos repositórios deles.
+    public async deleteUser(id: string, password: string, now: Date): Promise<IDeletedUserDTO | undefined> {
+        const user = this.users?.deleteUser(id, password);
+
+        if (!user) {
+            return undefined;
+        }
+
+        const canceled = this.activeAfter(now).filter(({ userId, providerId }) => [userId, providerId].includes(id));
+
+        canceled.forEach(appointment =>
+            Object.assign(
+                appointment,
+                { canceledAt: now },
+                appointment.providerId === id && { canceledByProvider: true, slotReleased: true },
+            ),
+        );
+        this.closedDays = this.closedDays.filter(({ providerId }) => providerId !== id);
+
+        return { avatar: user.avatar ?? null, canceled: canceled.sort(compareByDate) };
+    }
+
+    public async countActiveAfter(id: string, date: Date): Promise<INextAppointmentsDTO> {
+        const active = this.activeAfter(date);
+        return {
+            asClient: active.filter(({ userId }) => userId === id).length,
+            asProvider: active.filter(({ providerId }) => providerId === id).length,
+        };
     }
 
     public async cancel(id: string, userId: string, canceledAt: Date): Promise<boolean> {
@@ -188,15 +225,16 @@ class AppointmentsRepository implements IAppointmentRepository {
     }
 
     public async closeDay(providerId: string, day: string, now: Date): Promise<Pick<Appointment, 'userId' | 'date'>[]> {
+        if (this.users?.isDeleted(providerId)) {
+            throw new InvalidSessionError();
+        }
+
         if (!this.isClosed(providerId, day)) {
             this.closedDays.push({ providerId, day });
         }
 
-        const canceled = this.appointments.filter(
-            appointment => appointment.providerId === providerId &&
-            dayOf(appointment.date) === day &&
-            isAfter(appointment.date, now) &&
-            !appointment.canceledAt,
+        const canceled = this.activeAfter(now).filter(
+            appointment => appointment.providerId === providerId && dayOf(appointment.date) === day,
         );
 
         canceled.forEach(appointment =>
@@ -220,6 +258,10 @@ class AppointmentsRepository implements IAppointmentRepository {
             .filter(closed => closed.providerId === providerId && closed.day.slice(0, 7) === firstDay.slice(0, 7))
             .map(({ day }) => day)
             .sort();
+    }
+
+    private activeAfter(date: Date): Appointment[] {
+        return this.appointments.filter(appointment => isAfter(appointment.date, date) && !appointment.canceledAt);
     }
 
     private isClosed(providerId: string, day: string): boolean {

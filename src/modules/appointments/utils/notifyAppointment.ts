@@ -15,11 +15,13 @@ interface IRequest {
     authorId: string;
     // Sem o nome (não encontrado ou só com caracteres invisíveis), recebe um texto vazio.
     content: (authorName: string) => string;
+    // Se o autor excluir a conta no meio, não avisa. Sem isto, avisa sem o nome.
+    requiresAuthor?: boolean;
     failureMessage: string;
 }
 
 // Só o nome e o código: o erro do banco traz os dados gravados.
-function logFailure(message: string, err: unknown): void {
+export function logFailure(message: string, err: unknown): void {
     const { name, code } = Object(err);
     console.error(message, name, code);
 }
@@ -44,6 +46,7 @@ export default async function notifyAppointment({
     recipientId,
     authorId,
     content,
+    requiresAuthor,
     failureMessage,
 }: IRequest): Promise<void> {
     let authorName = '';
@@ -56,7 +59,16 @@ export default async function notifyAppointment({
     }
 
     try {
-        await notificationRepository.create({ recipient_id: recipientId, content: content(authorName) });
+        const saved = await notificationRepository.create({
+            recipient_id: recipientId,
+            author_id: authorId,
+            content: content(authorName),
+        });
+
+        // Alguém excluiu a conta: se foi o destinatário, este também não é gravado.
+        if (!saved && !requiresAuthor) {
+            await notificationRepository.create({ recipient_id: recipientId, author_id: null, content: content('') });
+        }
     } catch (err) {
         logFailure(failureMessage, err);
     }

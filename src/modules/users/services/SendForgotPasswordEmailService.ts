@@ -51,7 +51,14 @@ class SendForgotPasswordEmailService {
             return;
         }
 
-        const { token } = await this.userTokenRepository.generate(user.id);
+        const userToken = await this.userTokenRepository.generate(user.id);
+
+        if (!userToken) {
+            // A conta foi excluída depois da busca.
+            return;
+        }
+
+        const { token } = userToken;
 
         const forgotPasswordTemplate = path.resolve(
             __dirname,

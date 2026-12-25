@@ -1,5 +1,6 @@
 import { Repository } from 'typeorm';
 import AppDataSource from '@shared/infra/typeorm/data-source';
+import { lockActiveUsers } from '@shared/infra/typeorm/locks';
 import IUserTokenRepository from '@modules/users/repositories/IUserTokenRepository';
 import UserToken from '../entities/UserToken';
 
@@ -17,13 +18,12 @@ class UsersTokenRepository implements IUserTokenRepository {
         return userToken ?? undefined;
     }
 
-    public async generate(userId: string): Promise<UserToken> {
-        const userToken = this.ormRepository.create({
-            userId
+    public async generate(userId: string): Promise<UserToken | undefined> {
+        return this.ormRepository.manager.transaction('READ COMMITTED', async manager => {
+            // Uma exclusão simultânea espera e apaga este link, ou termina antes e ele não é gravado.
+            const [user] = await lockActiveUsers(manager, [userId]);
+            return user && manager.save(this.ormRepository.create({ userId }));
         });
-        await this.ormRepository.save(userToken);
-
-        return userToken;
     }
 
     public async deleteAllByUserId(userId: string): Promise<void> {
