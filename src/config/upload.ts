@@ -1,10 +1,8 @@
-import path from 'path';
 import crypto from 'crypto';
 import multer from 'multer';
 
 import AppError from '@shared/error/AppError';
-
-const tempFolder = path.resolve(__dirname, '..', '..', 'tmp');
+import { tempFolder, uploadFolder } from './uploadFolders';
 
 const allowedMimeTypes: Record<string, string> = {
     'image/jpeg': '.jpg',
@@ -14,7 +12,7 @@ const allowedMimeTypes: Record<string, string> = {
 
 export default {
     tempFolder,
-    uploadFolder: path.resolve(tempFolder, 'uploads'),
+    uploadFolder,
     storage: multer.diskStorage({
         destination: tempFolder,
         filename(request, file, callback) {

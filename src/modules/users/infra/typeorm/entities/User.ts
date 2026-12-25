@@ -55,7 +55,7 @@ class User {
 
     @Expose({ name: 'avatar_url'})
     get avatarUrl(): string | null {
-        return this.avatar ? `${process.env.APP_API_URL}/files/${this.avatar}` : null;
+        return this.avatar ? `${process.env.APP_API_URL?.replace(/\/+$/, '')}/files/${this.avatar}` : null;
     }
 }
 

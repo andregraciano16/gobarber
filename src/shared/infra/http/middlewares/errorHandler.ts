@@ -39,7 +39,9 @@ export default function errorHandler(
             message: err.type === 'entity.parse.failed' ? 'Invalid JSON' : STATUS_CODES[err.status],
         });
     }
-    console.error(describeError(err));
+    // O mesmo id da linha do pedido no log e do cabeçalho X-Request-Id.
+    const { requestId } = response.locals;
+    console.error(...(requestId ? [`id=${requestId}`] : []), describeError(err));
     return response.status(500).json({
         status: 'error',
         message: 'Internal server error',

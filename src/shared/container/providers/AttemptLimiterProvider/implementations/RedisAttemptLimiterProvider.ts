@@ -1,7 +1,7 @@
 import Redis from 'ioredis';
 import { RateLimiterRedis } from 'rate-limiter-flexible';
 
-import cacheConfig from '@config/cache';
+import { createRedisClient } from '@shared/infra/redis';
 import { IAttempt } from '../models/IAttemptLimiterProvider';
 import BaseAttemptLimiterProvider, { createLimiters, Limiters } from './BaseAttemptLimiterProvider';
 import MemoryAttemptLimiter from './MemoryAttemptLimiter';
@@ -56,8 +56,7 @@ return {pending + failed, redis.call('pttl', KEYS[1])}
 `;
 
 function createClient(): Redis {
-    return new Redis({
-        ...cacheConfig.config.redis,
+    return createRedisClient({
         // Falha rápido, sem fila nem reenvio: quem assume é a contagem em memória.
         enableOfflineQueue: false,
         maxRetriesPerRequest: 0,

@@ -1,6 +1,6 @@
 import Redis, { RedisOptions } from 'ioredis';
 import ICacheProvider, { LIST_PREFIXES, ListKey, ListPrefix } from '../models/ICacheProvider';
-import cacheConfig from '@config/cache';
+import { createRedisClient } from '@shared/infra/redis';
 
 // Uma requisição faz no máximo duas operações em sequência: a espera total fica perto de 1 s.
 const OPERATION_TIMEOUT_MS = 500;
@@ -30,8 +30,7 @@ const invalidationKeysOf = (key: string) =>
     key.split(':').map((_, index, parts) => invalidationKey(parts.slice(0, index + 1).join(':')));
 
 function createClient(options: RedisOptions = {}): Redis {
-    return new Redis({
-        ...cacheConfig.config.redis,
+    return createRedisClient({
         ...options,
         // Falha rápido, sem fila nem reenvio: sem o cache, a lista vem do banco.
         enableOfflineQueue: false,

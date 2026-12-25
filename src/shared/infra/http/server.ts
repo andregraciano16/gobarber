@@ -1,59 +1,31 @@
 import 'reflect-metadata';
 import 'dotenv/config';
-import '@config/timezone';
 
-import '@shared/container';
-import 'express-async-errors';
-import initializeDataSource from '../typeorm';
+import findEnvironmentErrors, { findEnvironmentWarnings } from '@config/environment';
+import prepareUploadFolders from '@config/uploadFolders';
+import { handleSignals } from './shutdown';
 
-import express from 'express';
-import cors from 'cors';
-import { container } from 'tsyringe';
+const errors = findEnvironmentErrors(process.env);
 
-import {errors} from 'celebrate';
-
-import routes from './routes';
-import uploadConfig from '../../../config/upload';
-import proxyConfig from '../../../config/proxy';
-import IMailProvider from '../../container/providers/MailProvider/models/IMailProvider';
-import createRateLimiter from './middlewares/rateLimiter';
-import createIgnoredProxyWarning from './middlewares/warnIgnoredProxy';
-import errorHandler from './middlewares/errorHandler';
-
-const app = express();
-app.set('trust proxy', proxyConfig.trustProxyHops);
-if (proxyConfig.trustProxyHops === 0) {
-    app.use(createIgnoredProxyWarning());
+if (errors.length > 0) {
+    console.error(
+        ['The API did not start. Fix the environment variables (see .env.example):', ...errors].join('\n- '),
+    );
+    process.exit(1);
 }
-app.use(cors());
-app.use(express.json());
-app.use(
-    '/files',
-    express.static(uploadConfig.uploadFolder, {
-        setHeaders: res => {
-            res.setHeader('X-Content-Type-Options', 'nosniff');
-            res.setHeader('Content-Security-Policy', "default-src 'none'");
-        },
-    }),
-);
-if (process.env.RATE_LIMIT_ENABLED === 'true') {
-    app.use(createRateLimiter());
+
+findEnvironmentWarnings(process.env).forEach(warning => console.warn(warning));
+
+// Antes de carregar o resto: o multer cria o tmp ao ser importado e, sem permissão, falharia sem explicar.
+try {
+    prepareUploadFolders();
+} catch (err) {
+    console.error(`The API did not start. ${(err as Error).message}`);
+    process.exit(1);
 }
-app.use(routes);
 
-app.use(errors());
+// Antes de carregar o resto, o que demora: sem isto, como processo 1 de um contêiner, a API ignoraria o sinal.
+handleSignals();
 
-app.use(errorHandler);
-
-initializeDataSource()
-    .then(() => {
-        app.listen(3333, () => {
-            console.log(' Server started on port 3333!');
-            // Em segundo plano: a API já está atendendo.
-            container.resolve<IMailProvider>('MailProvider').checkDelivery();
-        });
-    })
-    .catch(err => {
-        console.error('Failed to initialize the database connection', err);
-        process.exit(1);
-    });
+// Importa aqui dentro: os módulos leem as variáveis ao carregar.
+import('./start').then(({ default: start }) => start());

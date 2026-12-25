@@ -1,0 +1,4 @@
+# Usados dentro do Linux: sempre com LF, mesmo clonando no Windows.
+Dockerfile text eol=lf
+.dockerignore text eol=lf
+*.sh text eol=lf

@@ -11,7 +11,7 @@ function run(appTimezone: string | undefined, machineTimezone: string) {
     const env = { ...process.env, TZ: machineTimezone, APP_TIMEZONE: appTimezone };
     const script = `
         const before = new Date(0).getTimezoneOffset();
-        require(${JSON.stringify(path.resolve(__dirname, 'timezone.ts'))});
+        require(${JSON.stringify(path.resolve(__dirname, '..', 'timezone.ts'))});
         console.log(before, new Date('2020-05-20T11:00:00.000Z').getHours());
     `;
     const { stdout, stderr } = spawnSync(

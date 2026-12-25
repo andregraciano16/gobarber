@@ -1,6 +1,7 @@
 import 'reflect-metadata';
 import 'dotenv/config';
 import timezoneConfig from '@config/timezone';
+import { parseFlag } from '@config/parsers/flag';
 import path from 'path';
 import { DataSource } from 'typeorm';
 
@@ -18,6 +19,9 @@ if (missingEnvs.length > 0) {
 
 const rootDir = path.resolve(__dirname, '..', '..', '..');
 
+// O TypeORM executa todo arquivo que casar: um teste nessas pastas impediria a API e as migrations de subir.
+const classFiles = '!(*.spec).{ts,js}';
+
 const AppDataSource = new DataSource({
     type: 'postgres',
     host: process.env.DB_HOST || '127.0.0.1',
@@ -25,6 +29,10 @@ const AppDataSource = new DataSource({
     username: process.env.DB_USER,
     password: process.env.DB_PASS,
     database: process.env.DB_NAME,
+    // Desligado, fica undefined: o pg ainda respeita o PGSSLMODE do ambiente. Ligado, sempre confere o certificado.
+    ssl: parseFlag('DB_SSL', process.env.DB_SSL) ? { rejectUnauthorized: true } : undefined,
+    // Vale também para a espera por uma conexão livre do pool (de 10).
+    connectTimeoutMS: 10 * 1000,
     extra: {
         // Vai na abertura de cada conexão, inclusive nas refeitas depois de uma queda do banco.
         // Fica depois do PGOPTIONS do ambiente, que o pg ignora quando recebe esta opção.
@@ -36,10 +44,10 @@ const AppDataSource = new DataSource({
     invalidWhereValuesBehavior: { null: 'ignore', undefined: 'throw' },
     logging: false,
     entities: [
-        path.join(rootDir, 'modules', '**', 'infra', 'typeorm', 'entities', '*.{ts,js}'),
+        path.join(rootDir, 'modules', '**', 'infra', 'typeorm', 'entities', classFiles),
     ],
     migrations: [
-        path.join(rootDir, 'shared', 'infra', 'typeorm', 'migrations', '*.{ts,js}'),
+        path.join(rootDir, 'shared', 'infra', 'typeorm', 'migrations', classFiles),
     ],
 });
 

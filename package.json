@@ -5,7 +5,7 @@
   "license": "MIT",
   "scripts": {
     "prebuild": "node -e \"require('fs').rmSync('dist',{recursive:true,force:true})\"",
-    "build": "tsc && tsc-alias",
+    "build": "tsc -p tsconfig.build.json && tsc-alias -p tsconfig.build.json",
     "postbuild": "node -e \"const fs=require('fs');for(const file of fs.readdirSync('src',{recursive:true}))if(file.endsWith('.hbs'))fs.cpSync('src/'+file,'dist/'+file)\"",
     "start": "node dist/shared/infra/http/server.js",
     "dev:server": "node --watch-path=./src -r ts-node/register/transpile-only -r tsconfig-paths/register src/shared/infra/http/server.ts",
@@ -13,6 +13,9 @@
     "migration:run": "yarn typeorm migration:run -d ./src/shared/infra/typeorm/data-source.ts",
     "migration:revert": "yarn typeorm migration:revert -d ./src/shared/infra/typeorm/data-source.ts",
     "migration:show": "yarn typeorm migration:show -d ./src/shared/infra/typeorm/data-source.ts",
+    "migration:dist": "node ./node_modules/typeorm/cli.js migration:run -d dist/shared/infra/typeorm/data-source.js",
+    "migration:dist:show": "node ./node_modules/typeorm/cli.js migration:show -d dist/shared/infra/typeorm/data-source.js",
+    "migration:dist:revert": "node ./node_modules/typeorm/cli.js migration:revert -d dist/shared/infra/typeorm/data-source.js",
     "migration:generate": "yarn typeorm migration:generate -d ./src/shared/infra/typeorm/data-source.ts",
     "migration:create": "yarn typeorm migration:create",
     "provider": "node -r ts-node/register/transpile-only -r tsconfig-paths/register src/shared/infra/cli/providers.ts",

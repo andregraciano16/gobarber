@@ -22,6 +22,8 @@ const attemptLimits = {
     signupByIp: { points: 20, duration: HOUR },
     emailChangeByIp: { points: 20, duration: HOUR },
     bookingByUser: { points: 20, duration: HOUR },
+    // Limite global de pedidos (RATE_LIMIT_ENABLED).
+    requestByIp: { points: 600, duration: MINUTE },
 };
 
 export type AttemptRule = keyof typeof attemptLimits;
