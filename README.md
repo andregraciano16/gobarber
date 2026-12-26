@@ -355,13 +355,15 @@ Guarde esse log fora do servidor, por pelo menos tanto tempo quanto os backups.
 \set id '0b9b1c1e-5d0e-4c57-9f0a-3a1d2c4b5e6f'
 \set data '2026-12-24T12:00:00.000Z'
 BEGIN;
-SELECT avatar FROM users WHERE id = :'id';
+SELECT avatar FROM users WHERE id = :'id' FOR UPDATE;
 DELETE FROM user_tokens WHERE user_id = :'id';
 DELETE FROM closed_days WHERE provider_id = :'id';
 DELETE FROM notifications WHERE :'id' IN (author_id, recipient_id);
-UPDATE appointments SET canceled_at = :'data' WHERE user_id = :'id' AND canceled_at IS NULL AND date > :'data';
+UPDATE appointments SET canceled_at = :'data' WHERE user_id = :'id' AND canceled_at IS NULL AND date > :'data'
+RETURNING user_id, provider_id, date;
 UPDATE appointments SET canceled_at = :'data', canceled_by_provider = true, slot_released = true
-WHERE provider_id = :'id' AND canceled_at IS NULL AND date > :'data';
+WHERE provider_id = :'id' AND canceled_at IS NULL AND date > :'data'
+RETURNING user_id, provider_id, date;
 UPDATE users SET name = NULL, email = NULL, password = NULL, avatar = NULL, is_provider = false, deleted_at = :'data'
 WHERE id = :'id';
 COMMIT;
@@ -374,6 +376,40 @@ A exclusão não alcança as cópias fora do banco. Defina um prazo para apagar:
 - os backups;
 - os logs do Postgres (os erros podem trazer nome e e-mail) e os do proxy (IP);
 - os registros do serviço de e-mail (endereço e mensagens enviadas).
+
+## Exclusão a pedido (por e-mail)
+
+Para quem perdeu o acesso ao e-mail da conta e escreveu para o contato da política de privacidade. Quem ainda recebe o e-mail deve usar "Esqueci minha senha" e excluir pelo perfil.
+
+1. **Confirme que a conta é da pessoa**, porque não há como desfazer:
+   - Escreva para o **e-mail cadastrado** avisando do pedido e espere 7 dias. Se alguém contestar, não exclua.
+   - Depois, confirme pessoalmente na barbearia. Não peça cópia de documento.
+   - Dados de agendamentos não bastam: um parente ou o barbeiro também os conhece. O remetente do e-mail recebido também não prova nada.
+2. Ache o id no `psql`. O e-mail veio de fora: se tiver aspas ou barra invertida, não cole.
+
+   ```sql
+   \set email 'email@da.conta'
+   SELECT id, created_at FROM users WHERE email = LOWER(:'email');
+   ```
+
+3. Veja quem precisa ser avisado, porque **o sistema não avisa** desses cancelamentos. Fale com a outra pessoa por fora.
+
+   ```sql
+   \set id 'id-achado-acima'
+   SELECT a.date, c.name AS cliente, c.email AS email_cliente, b.name AS barbeiro, b.email AS email_barbeiro
+   FROM appointments a
+   LEFT JOIN users c ON c.id = a.user_id
+   LEFT JOIN users b ON b.id = a.provider_id
+   WHERE :'id' IN (a.user_id, a.provider_id) AND a.canceled_at IS NULL AND a.date > now()
+   ORDER BY a.date;
+   ```
+
+4. Rode o bloco SQL de "Backups e contas excluídas" com o id e a data atual em UTC (`2026-12-25T12:00:00.000Z`). A API pode ficar no ar. O bloco lista os agendamentos cancelados: confira se surgiu algum depois do passo 3. O último `UPDATE` deve responder `UPDATE 1`.
+5. Apague de `tmp/uploads` a foto que o `SELECT avatar` mostrar.
+6. Anote o id e a data junto do log das exclusões, para repetir a exclusão se um backup for restaurado.
+7. Responda à pessoa que a conta foi excluída e apague a conversa quando não precisar mais dela.
+
+As listas em cache podem mostrar o nome por até 1 hora.
 
 ## Variáveis de ambiente
 
